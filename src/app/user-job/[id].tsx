@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Image,
   Modal,
   Platform,
@@ -22,14 +23,38 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStripe, initStripe } from "@stripe/stripe-react-native";
 import { BASE_URL, IMAGE_BASE_URL, STRIPE_PUBLISHABLE_KEY } from "../../config/api";
+import BrandHeader from "../../components/BrandHeader";
 import { getServicePriceRange } from "../../utils/serviceCatalog";
 import { useBookingStore } from "../../store/useBookingStore";
 
 export default function BookingDetails() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { id, quote_id, quote_amount, quote_reason } = useLocalSearchParams();
+  const { id, quote_id, quote_amount, quote_reason, fromBooking } = useLocalSearchParams();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
+
+  const isFromBooking = fromBooking === "true";
+
+  const handleHeaderBack = () => {
+    if (isFromBooking || !router.canGoBack()) {
+      router.replace("/(tabs)/jobs" as any);
+    } else {
+      router.back();
+    }
+  };
+
+  useEffect(() => {
+    if (!isFromBooking) return;
+    const backAction = () => {
+      router.replace("/(tabs)/jobs" as any);
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener(
+      "hardwareBackPress",
+      backAction
+    );
+    return () => backHandler.remove();
+  }, [isFromBooking, router]);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -179,12 +204,48 @@ export default function BookingDetails() {
         // Check for completed feedback status
         try {
           const storedFeedback = await SecureStore.getItemAsync(`feedback_submitted_${id}`);
-          if (storedFeedback || detailsRes.data?.feedback || detailsRes.data?.booking?.has_feedback) {
-            setHasFeedbackSubmitted(true);
-          } else {
-            setHasFeedbackSubmitted(false);
+          const serverFb = detailsRes.data?.feedback || detailsRes.data?.booking?.feedback;
+          const bookingFbFlag = detailsRes.data?.booking?.has_feedback ?? detailsRes.data?.booking?.feedback_submitted;
+
+          let isFeedbackGiven = false;
+
+          // 1. Check explicit server booking flag (ensure it's not 0, "0", false)
+          if (bookingFbFlag === 1 || bookingFbFlag === '1' || bookingFbFlag === true || bookingFbFlag === 'true') {
+            isFeedbackGiven = true;
           }
-        } catch (e) {}
+
+          // 2. Check server feedback object/array
+          if (!isFeedbackGiven && serverFb) {
+            if (Array.isArray(serverFb) && serverFb.length > 0) {
+              isFeedbackGiven = serverFb.some(
+                (f: any) => Boolean(f && (Number(f.rating) > 0 || (f.comments && String(f.comments).trim()) || (f.comment && String(f.comment).trim()) || f.id))
+              );
+            } else if (typeof serverFb === 'object' && !Array.isArray(serverFb)) {
+              isFeedbackGiven = Boolean(
+                Number(serverFb.rating) > 0 || 
+                (serverFb.comments && String(serverFb.comments).trim()) || 
+                (serverFb.comment && String(serverFb.comment).trim()) || 
+                serverFb.id
+              );
+            }
+          }
+
+          // 3. Check locally stored feedback record
+          if (!isFeedbackGiven && storedFeedback && typeof storedFeedback === 'string' && storedFeedback.trim()) {
+            try {
+              const parsed = JSON.parse(storedFeedback);
+              if (parsed && (Number(parsed.rating) > 0 || (parsed.comments && String(parsed.comments).trim()) || (parsed.comment && String(parsed.comment).trim()))) {
+                isFeedbackGiven = true;
+              }
+            } catch {
+              // Not valid JSON
+            }
+          }
+
+          setHasFeedbackSubmitted(isFeedbackGiven);
+        } catch (e) {
+          setHasFeedbackSubmitted(false);
+        }
 
         try {
           const storedAdd = await SecureStore.getItemAsync(`add_quote_decisions_${id}`);
@@ -935,7 +996,7 @@ export default function BookingDetails() {
     return (
       <SafeAreaView style={styles.loadingContainer}>
         <Text style={styles.errorText}>Booking not found.</Text>
-        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+        <TouchableOpacity style={styles.backBtn} onPress={handleHeaderBack}>
           <Text style={styles.backBtnText}>Go Back</Text>
         </TouchableOpacity>
       </SafeAreaView>
@@ -1096,6 +1157,35 @@ export default function BookingDetails() {
       }]
     : [];
 
+  // Dynamic financial calculation for completion sign-off and authorized hold release
+  const rawBaseCharges = Number(
+    booking.booking_charges || 
+    effectiveTechs?.[0]?.amount_paid || 
+    assignedTechs?.[0]?.amount_paid || 
+    details?.quote?.amount || 
+    booking.total_amount || 
+    booking.final_amount || 
+    0
+  );
+  const additionalCharges = Number(booking.additional_charges || 0);
+  const totalJobCharges = Number(
+    booking.total_amount || 
+    booking.final_amount || 
+    (rawBaseCharges + additionalCharges) || 
+    0
+  );
+
+  // Deposit paid upfront by customer upon booking
+  const rawDeposit = booking.deposit_amount || booking.booking_deposit || booking.deposit_fee;
+  const depositPaidAmount = isDepositPaid ? (rawDeposit ? Number(rawDeposit) : 25) : 0;
+
+  // Final remaining balance to release from customer's authorized card hold
+  const finalAmountToRelease = Math.max(0, totalJobCharges - depositPaidAmount);
+  const formattedFinalAmount = finalAmountToRelease.toFixed(2);
+  const formattedBaseCharges = rawBaseCharges.toFixed(2);
+  const formattedTotalCharges = totalJobCharges.toFixed(2);
+  const formattedDepositAmount = depositPaidAmount.toFixed(2);
+
   // Check if a final/inspection quote is available for review
   const hasFinalQuoteToReview = Boolean(
     (Number(booking.status) === 7 ||
@@ -1148,8 +1238,9 @@ export default function BookingDetails() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandHeader />
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+        <TouchableOpacity style={styles.backButton} onPress={handleHeaderBack}>
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Booking Details</Text>
@@ -1294,7 +1385,7 @@ export default function BookingDetails() {
               <Text style={styles.arrivedTitle}>Technician Has Arrived</Text>
             </View>
             <Text style={styles.arrivedText}>
-              Your technician has arrived at the property and is preparing for on-site inspection.
+              Your Technician has arrived at the property and ready for on-site inspection.
             </Text>
           </View>
         )}
@@ -1335,12 +1426,12 @@ export default function BookingDetails() {
                 <View style={styles.actionRequiredBadge}>
                   <Text style={styles.actionRequiredText}>SIGN OFF REQUIRED</Text>
                 </View>
-                <Text style={styles.completionSignOffTitle}>Work Finished & Ready for Sign-Off</Text>
+                <Text style={styles.completionSignOffTitle}>Job Completed & Ready for Sign-Off</Text>
               </View>
             </View>
 
             <Text style={styles.completionSignOffDesc}>
-              Your technician has completed all work on this job. Please review the completion photos below, then sign off to capture the held card balance and release the technician's payment.
+              Job Completed. Review the job on-site or the completion photos. If satisfied, kindly click the sign off button below to release payment.
             </Text>
 
             {/* Completion Photos Preview */}
@@ -1366,33 +1457,47 @@ export default function BookingDetails() {
 
             {/* Charges Summary */}
             <View style={styles.completionSummaryBox}>
-              {booking.booking_charges ? (
-                <View style={styles.summaryLine}>
-                  <Text style={styles.summaryLineLabel}>Base Job Charges:</Text>
-                  <Text style={styles.summaryLineValue}>€{booking.booking_charges}</Text>
-                </View>
-              ) : null}
-              {booking.additional_charges && Number(booking.additional_charges) > 0 ? (
+              <View style={styles.summaryLine}>
+                <Text style={styles.summaryLineLabel}>Base Job Charges:</Text>
+                <Text style={styles.summaryLineValue}>€{formattedBaseCharges}</Text>
+              </View>
+
+              {additionalCharges > 0 && (
                 <View style={styles.summaryLine}>
                   <Text style={styles.summaryLineLabel}>Additional Work Approved:</Text>
-                  <Text style={styles.summaryLineValue}>€{booking.additional_charges}</Text>
+                  <Text style={styles.summaryLineValue}>€{additionalCharges.toFixed(2)}</Text>
                 </View>
-              ) : null}
+              )}
+
+              {additionalCharges > 0 && (
+                <View style={styles.summaryLine}>
+                  <Text style={styles.summaryLineLabel}>Total Job Charges:</Text>
+                  <Text style={styles.summaryLineValue}>€{formattedTotalCharges}</Text>
+                </View>
+              )}
+
+              {depositPaidAmount > 0 && (
+                <View style={styles.summaryLine}>
+                  <Text style={styles.summaryLineLabel}>Booking Deposit Paid:</Text>
+                  <Text style={[styles.summaryLineValue, styles.depositDeductionValue]}>
+                    -€{formattedDepositAmount}
+                  </Text>
+                </View>
+              )}
+
               <View style={[styles.summaryLine, styles.summaryTotalLine]}>
-                <Text style={styles.summaryTotalLabel}>Total to Sign-Off & Capture:</Text>
-                <Text style={styles.summaryTotalValue}>
-                  €{booking.total_amount || booking.final_amount || booking.booking_charges || "0"}
-                </Text>
+                <Text style={styles.summaryTotalLabel}>Final Balance to Release:</Text>
+                <Text style={styles.summaryTotalValue}>€{formattedFinalAmount}</Text>
               </View>
             </View>
 
-            {/* Sign Off Button */}
+            {/* Sign Off Button (Images 3, 4 & 5) */}
             <TouchableOpacity
               style={[styles.confirmSignOffBtn, actionLoading && styles.btnDisabled]}
               onPress={() => {
                 Alert.alert(
                   "Confirm Completion & Sign Off",
-                  `Are you satisfied with the completed work? This will capture €${booking.total_amount || booking.final_amount || booking.booking_charges || ""} on your card and release payment to the technician.`,
+                  `Are you satisfied with the completed job? This would release final payment of €${formattedFinalAmount} from your authorised hold.`,
                   [
                     { text: "Review More", style: "cancel" },
                     {
@@ -1403,13 +1508,21 @@ export default function BookingDetails() {
                 );
               }}
               disabled={actionLoading}
+              activeOpacity={0.85}
             >
               {actionLoading ? (
                 <ActivityIndicator color="#ffffff" size="small" />
               ) : (
-                <View style={styles.btnRow}>
-                  <Ionicons name="card-outline" size={20} color="#ffffff" />
-                  <Text style={styles.confirmSignOffBtnText}>Confirm Completion & Release Payment</Text>
+                <View style={styles.confirmSignOffBtnRow}>
+                  <View style={styles.confirmSignOffIconCircle}>
+                    <Ionicons name="checkmark-done" size={20} color="#ffffff" />
+                  </View>
+                  <View style={styles.confirmSignOffTextCol}>
+                    <Text style={styles.confirmSignOffBtnTitle}>Sign Off & Release Payment</Text>
+                    <Text style={styles.confirmSignOffBtnSubtitle}>
+                      €{formattedFinalAmount} from your authorised hold
+                    </Text>
+                  </View>
                 </View>
               )}
             </TouchableOpacity>
@@ -1790,19 +1903,19 @@ export default function BookingDetails() {
                       });
                     }}
                   >
-                    <View style={[styles.supportIconWrapper, { backgroundColor: (hasFeedbackSubmitted || details?.feedback || details?.booking?.has_feedback) ? "#d1fae5" : "#dbeafe" }]}>
+                    <View style={[styles.supportIconWrapper, { backgroundColor: hasFeedbackSubmitted ? "#d1fae5" : "#dbeafe" }]}>
                       <Ionicons
-                        name={(hasFeedbackSubmitted || details?.feedback || details?.booking?.has_feedback) ? "checkmark-circle" : "star-outline"}
+                        name={hasFeedbackSubmitted ? "checkmark-circle" : "star-outline"}
                         size={24}
-                        color={(hasFeedbackSubmitted || details?.feedback || details?.booking?.has_feedback) ? "#059669" : "#3b82f6"}
+                        color={hasFeedbackSubmitted ? "#059669" : "#3b82f6"}
                       />
                     </View>
                     <View style={styles.supportTextWrapper}>
                       <Text style={styles.supportActionTitle}>
-                        {(hasFeedbackSubmitted || details?.feedback || details?.booking?.has_feedback) ? "Feedback Submitted" : "Leave Feedback"}
+                        {hasFeedbackSubmitted ? "Feedback Submitted" : "Leave Feedback"}
                       </Text>
                       <Text style={styles.supportActionSubtitle}>
-                        {(hasFeedbackSubmitted || details?.feedback || details?.booking?.has_feedback) ? "Rating recorded for this job" : "Rate your experience"}
+                        {hasFeedbackSubmitted ? "Rating recorded for this job" : "Rate your experience"}
                       </Text>
                     </View>
                     <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
@@ -2141,6 +2254,7 @@ const styles = StyleSheet.create({
   actionBtn: {
     flex: 1,
     paddingVertical: 12,
+    paddingHorizontal: 8,
     borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
@@ -2152,6 +2266,7 @@ const styles = StyleSheet.create({
     color: "#DC2626",
     fontFamily: "Lato-Bold",
     fontSize: 14,
+    textAlign: "center",
   },
   acceptBtn: {
     backgroundColor: "#10b981",
@@ -2160,6 +2275,7 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontFamily: "Lato-Bold",
     fontSize: 14,
+    textAlign: "center",
   },
   galleryContent: {
     gap: 12,
@@ -2556,12 +2672,51 @@ const styles = StyleSheet.create({
     fontFamily: "DemoOsbert-Bold",
     color: "#15803d",
   },
+  depositDeductionValue: {
+    color: "#059669",
+    fontFamily: "Lato-Bold",
+  },
   confirmSignOffBtn: {
-    backgroundColor: "#16a34a",
+    backgroundColor: "#15803d",
     paddingVertical: 14,
-    borderRadius: 10,
+    paddingHorizontal: 16,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
+    shadowColor: "#15803d",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  confirmSignOffBtnRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  confirmSignOffIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmSignOffTextCol: {
+    alignItems: "flex-start",
+  },
+  confirmSignOffBtnTitle: {
+    color: "#ffffff",
+    fontFamily: "Lato-Bold",
+    fontSize: 16,
+    letterSpacing: 0.2,
+  },
+  confirmSignOffBtnSubtitle: {
+    color: "#dcfce7",
+    fontFamily: "Lato",
+    fontSize: 13,
+    marginTop: 2,
   },
   confirmSignOffBtnText: {
     color: "#ffffff",

@@ -55,6 +55,7 @@ interface BookingState {
   setIssueDescription: (desc: string) => void;
   setGuestContact: (name: string, phone: string, email: string) => void;
   addImage: (image: ImagePicker.ImagePickerAsset) => void;
+  addImages: (images: ImagePicker.ImagePickerAsset[]) => void;
   removeImage: (index: number) => void;
   addSubmittedJob: (job: any) => void;
   reset: () => void;
@@ -109,6 +110,10 @@ export const useBookingStore = create<BookingState>((set) => ({
   addImage: (image) => set((state) => {
     if (state.images.length >= 6) return state; // Max 6 images per API
     return { images: [...state.images, image] };
+  }),
+  addImages: (newImages) => set((state) => {
+    const combined = [...state.images, ...newImages].slice(0, 6);
+    return { images: combined };
   }),
   removeImage: (index) => set((state) => ({
     images: state.images.filter((_, i) => i !== index)

@@ -8,6 +8,7 @@ import { BASE_URL, IMAGE_BASE_URL, STRIPE_PUBLISHABLE_KEY } from "../../config/a
 import { useStripe, initStripe } from "@stripe/stripe-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
+import BrandHeader from "../../components/BrandHeader";
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -479,8 +480,10 @@ export default function Dashboard() {
     }
   }, [searchQuery]);
 
-  const getCategoryIconDetails = (_categoryId?: string) => {
-    return { icon: <FontAwesome5 name="tools" size={26} color="#9333ea" />, bg: "#F3E8FF" };
+  const getCategoryImageUrl = (pic?: string | null) => {
+    if (!pic || typeof pic !== "string" || !pic.trim()) return null;
+    const url = pic.trim();
+    return url.startsWith("http") ? url : `${IMAGE_BASE_URL}/${url.replace(/^\/+/, "")}`;
   };
 
   const handleRoleToggle = () => {
@@ -511,6 +514,9 @@ export default function Dashboard() {
           />
         }
       >
+        {/* Brand Bar */}
+        <BrandHeader />
+
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
@@ -800,7 +806,7 @@ export default function Dashboard() {
             <ActivityIndicator size="large" color="#1A6B6B" style={{ marginVertical: 40, width: '100%' }} />
           ) : services.length > 0 ? (
             services.map((service) => {
-              const { icon, bg } = getCategoryIconDetails(service.id?.toString());
+              const imageUrl = getCategoryImageUrl(service.pic);
               return (
                 <TouchableOpacity
                   key={service.id}
@@ -821,8 +827,12 @@ export default function Dashboard() {
                     }
                   }}
                 >
-                  <View style={[styles.iconContainer, { backgroundColor: bg }]}>
-                    {icon}
+                  <View style={styles.iconContainer}>
+                    {imageUrl ? (
+                      <Image source={{ uri: imageUrl }} style={styles.categoryImage} resizeMode="cover" />
+                    ) : (
+                      <FontAwesome5 name="tools" size={26} color="#9333ea" />
+                    )}
                   </View>
                   <Text style={styles.cardTitle}>{service.name}</Text>
                   <Text style={styles.cardSubtitle} numberOfLines={2}>{service.description}</Text>
@@ -846,52 +856,6 @@ export default function Dashboard() {
             </View>
           )}
         </View>
-
-        {/* OR Divider (Image 3) */}
-        <View style={styles.orDividerContainer}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>OR</Text>
-          <View style={styles.orLine} />
-        </View>
-
-        {/* Describe your issue Banner (Image 3) */}
-        <TouchableOpacity
-          style={styles.describeCard}
-          activeOpacity={0.85}
-          onPress={() => {
-            Alert.alert(
-              "Select Closest Service",
-              "Service selection is required. Please choose the category or closest service for your issue, and you can provide specific details in the next step.",
-              [
-                { text: "Cancel", style: "cancel" },
-                {
-                  text: "Browse Categories",
-                  onPress: () => {
-                    const firstCat = services && services.length > 0 ? services[0] : null;
-                    if (firstCat) {
-                      router.push({
-                        pathname: "/category/[id]",
-                        params: { id: firstCat.id, name: firstCat.name }
-                      });
-                    } else {
-                      router.push("/category/1" as any);
-                    }
-                  }
-                }
-              ]
-            );
-          }}
-        >
-          <View style={styles.describeTextContainer}>
-            <Text style={styles.describeTitle}>Not sure which service you need?</Text>
-            <Text style={styles.describeSubtitle}>
-              Browse our service categories to find the best match, then add your custom photos and description
-            </Text>
-          </View>
-          <View style={styles.describeButton}>
-            <Ionicons name="list" size={20} color="#ffffff" />
-          </View>
-        </TouchableOpacity>
       </ScrollView>
 
       {/* Cancellation Preview & Confirmation Modal */}
@@ -1224,6 +1188,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 14,
+    backgroundColor: "#F3E8FF",
+    overflow: "hidden",
+  },
+  categoryImage: {
+    width: "100%",
+    height: "100%",
   },
   cardTitle: {
     fontSize: 16,

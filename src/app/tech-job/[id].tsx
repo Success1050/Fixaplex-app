@@ -2,13 +2,14 @@ import { Ionicons } from "@expo/vector-icons";
 import axios from "axios";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
   Modal,
   Platform,
+  RefreshControl,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -17,14 +18,18 @@ import {
   TouchableOpacity,
   View
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BASE_URL, IMAGE_BASE_URL } from "../../config/api";
-import { getServicePriceRange, CATEGORY_CODE_TO_ID } from "../../utils/serviceCatalog";
+import { CATEGORY_CODE_TO_ID, getServicePriceRange } from "../../utils/serviceCatalog";
+import BrandHeader from "../../components/BrandHeader";
 
 export default function TechJobDetails() {
   const router = useRouter();
-  const { id } = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
+  const { id, assignment_id: paramAssignmentId, booking_id: paramBookingId } = useLocalSearchParams();
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [details, setDetails] = useState<any>(null);
   const [servicePriceRange, setServicePriceRange] = useState<string | null>(null);
 
@@ -50,7 +55,7 @@ export default function TechJobDetails() {
       const token = await SecureStore.getItemAsync('userToken');
       if (!token) return;
 
-      let resolvedBookingId = id as string;
+      let resolvedBookingId = (paramBookingId ? String(paramBookingId) : "") || (id as string);
       if (id && isNaN(Number(id))) {
         try {
           const jobsRes = await axios.post(`${BASE_URL}/technicians/jobs/get_jobs.php`, {}, {
@@ -65,18 +70,48 @@ export default function TechJobDetails() {
               resolvedBookingId = String(match.booking_id || match.id);
             }
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       const formData = new FormData();
       formData.append('booking_id', resolvedBookingId);
 
-      const res = await axios.post(`${BASE_URL}/technicians/jobs/get_booking_details.php`, formData, {
+      let res = await axios.post(`${BASE_URL}/technicians/jobs/get_booking_details.php`, formData, {
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'multipart/form-data'
         }
       });
+
+      // Fallback: if id was an assignment_id from pending_bookings on home screen
+      if (!res.data?.success) {
+        try {
+          const homeRes = await axios.post(`${BASE_URL}/technicians/home/jobs.php`, {}, {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          if (homeRes.data?.success) {
+            const allList = [
+              ...(homeRes.data.pending_bookings || []),
+              ...(homeRes.data.bookings || [])
+            ];
+            const matchedJob = allList.find((j: any) =>
+              String(j.assignment_id) === String(id) ||
+              String(j.id) === String(id) ||
+              String(j.booking_id) === String(id)
+            );
+            if (matchedJob?.booking_id && String(matchedJob.booking_id) !== String(resolvedBookingId)) {
+              const retryForm = new FormData();
+              retryForm.append('booking_id', String(matchedJob.booking_id));
+              res = await axios.post(`${BASE_URL}/technicians/jobs/get_booking_details.php`, retryForm, {
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  'Content-Type': 'multipart/form-data'
+                }
+              });
+            }
+          }
+        } catch (e) { }
+      }
 
       if (res.data && res.data.success) {
         setDetails(res.data);
@@ -91,7 +126,7 @@ export default function TechJobDetails() {
             const bCode = res.data.booking?.booking_code;
             const matchNotif = notifRes.data.notifications.find((n: any) => {
               const combined = `${n.title || ''} ${n.message || ''}`.toLowerCase();
-              const isMatch = 
+              const isMatch =
                 (n.booking_id && String(n.booking_id) === String(resolvedBookingId)) ||
                 (bCode && combined.includes(bCode.toLowerCase())) ||
                 combined.includes(String(resolvedBookingId).toLowerCase());
@@ -109,10 +144,9 @@ export default function TechJobDetails() {
               });
             }
           }
-        } catch (e) {}
+        } catch (e) { }
 
         const b = res.data.booking || {};
-        console.log("tech job get_booking_details response:", res.data);
 
         // Immediate catalog lookup by service name, id, or booking code
         const catalogRange = getServicePriceRange(
@@ -124,20 +158,20 @@ export default function TechJobDetails() {
           setServicePriceRange(catalogRange);
         }
 
-        const hasDirectRange = 
-          b.price_range || 
-          b.service_price_range || 
-          b.priceRange || 
+        const hasDirectRange =
+          b.price_range ||
+          b.service_price_range ||
+          b.priceRange ||
           b.range ||
           b.price_estimate ||
           b.estimated_range ||
-          res.data.price_range || 
+          res.data.price_range ||
           res.data.service_price_range ||
           res.data.price_estimate;
 
-        const hasMinMax = 
-          (b.service_min_price && b.service_max_price) || 
-          (b.min_price && b.max_price) || 
+        const hasMinMax =
+          (b.service_min_price && b.service_max_price) ||
+          (b.min_price && b.max_price) ||
           (res.data.service_min_price && res.data.service_max_price) ||
           (res.data.min_price && res.data.max_price);
 
@@ -191,6 +225,7 @@ export default function TechJobDetails() {
       Alert.alert("Error", "A network error occurred.");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -200,7 +235,13 @@ export default function TechJobDetails() {
     }
   }, [id]);
 
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchJobDetails();
+  }, [id]);
+
   const getAssignmentId = () => {
+    if (paramAssignmentId) return paramAssignmentId;
     const tech = details?.assignedTechs?.find((t: any) => t.user_status == 1 || t.client_confirmed == 1 || t.client_confirmed === true) || details?.assignedTechs?.[0];
     return tech?.id || tech?.assignment_id || details?.booking?.assignment_id || details?.booking?.id || id;
   };
@@ -290,7 +331,7 @@ export default function TechJobDetails() {
 
       if (res.data?.success) {
         Alert.alert("Success", res.data?.msg || "Status updated!");
-        fetchJobDetails(); 
+        fetchJobDetails();
       } else {
         Alert.alert("Status Update", res.data?.msg || "Failed to update status.");
       }
@@ -388,8 +429,8 @@ export default function TechJobDetails() {
     const assignmentId = getAssignmentId();
     router.push({
       pathname: "/tech-job/complete",
-      params: { 
-        assignment_id: assignmentId, 
+      params: {
+        assignment_id: assignmentId,
         title: details?.booking?.service_name || details?.booking?.title,
         price: details?.booking?.booking_charges
       }
@@ -401,8 +442,8 @@ export default function TechJobDetails() {
     const resolvedBookingId = details?.booking?.booking_id || details?.booking?.id || id;
     router.push({
       pathname: "/tech-job/adjust-price",
-      params: { 
-        assignment_id: assignmentId, 
+      params: {
+        assignment_id: assignmentId,
         booking_id: resolvedBookingId,
         current_status: String(details?.booking?.status ?? ""),
         base_price: details?.booking?.booking_charges,
@@ -413,7 +454,7 @@ export default function TechJobDetails() {
     });
   };
 
-  if (loading) {
+  if (loading && !refreshing) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#1A6B6B" />
@@ -443,28 +484,28 @@ export default function TechJobDetails() {
     String(myTechRecord?.user_status) === "1"
   );
 
-  const activeAddQuote = 
-    details?.additional_quote || 
+  const activeAddQuote =
+    details?.additional_quote ||
     (Array.isArray(details?.additional_quotes) ? details.additional_quotes[0] : null) ||
     (details?.quote?.type === 'additional' ? details.quote : null);
 
   const hasPendingAddQuote = Boolean(
     activeAddQuote && (
-      String(activeAddQuote.status).toLowerCase() === 'pending' || 
-      activeAddQuote.status === 0 || 
+      String(activeAddQuote.status).toLowerCase() === 'pending' ||
+      activeAddQuote.status === 0 ||
       activeAddQuote.status === '0'
     )
   );
 
-  const serverDeclinedQuote = 
-    details?.declined_additional_quote || 
+  const serverDeclinedQuote =
+    details?.declined_additional_quote ||
     details?.declined_quote ||
-    (Array.isArray(details?.additional_quotes) 
-      ? details.additional_quotes.find((q: any) => String(q.status) === '2' || String(q.status).toLowerCase() === 'declined' || String(q.status).toLowerCase() === 'rejected') 
+    (Array.isArray(details?.additional_quotes)
+      ? details.additional_quotes.find((q: any) => String(q.status) === '2' || String(q.status).toLowerCase() === 'declined' || String(q.status).toLowerCase() === 'rejected')
       : null) ||
-    (activeAddQuote && 
-     (String(activeAddQuote.status) === '2' || String(activeAddQuote.status).toLowerCase() === 'declined' || String(activeAddQuote.status).toLowerCase() === 'rejected') 
-      ? activeAddQuote 
+    (activeAddQuote &&
+      (String(activeAddQuote.status) === '2' || String(activeAddQuote.status).toLowerCase() === 'declined' || String(activeAddQuote.status).toLowerCase() === 'rejected')
+      ? activeAddQuote
       : null);
 
   const declinedQuoteRecord = serverDeclinedQuote ? {
@@ -489,7 +530,7 @@ export default function TechJobDetails() {
     switch (s) {
       case 0: return { bg: '#f3f4f6', text: '#6b7280', label: 'Pending' };
       case 1: return { bg: '#fef3c7', text: '#D97706', label: 'Pending Acceptance' };
-      case 2: 
+      case 2:
         return isClientConfirmed
           ? { bg: '#d1fae5', text: '#059669', label: 'Client Confirmed' }
           : { bg: '#fef3c7', text: '#D97706', label: 'Waiting for Client' };
@@ -591,8 +632,14 @@ export default function TechJobDetails() {
 
   const priceRange = getPriceRange();
 
+  const bottomBarStyle = [
+    styles.bottomActions,
+    { paddingBottom: Math.max(insets.bottom + 20, Platform.OS === "android" ? 64 : 24) },
+  ];
+
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandHeader />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
@@ -603,7 +650,18 @@ export default function TechJobDetails() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={["#1A6B6B"]}
+            tintColor="#1A6B6B"
+          />
+        }
+      >
 
         {/* Main Info Card */}
         <View style={styles.card}>
@@ -622,8 +680,8 @@ export default function TechJobDetails() {
             <Text style={styles.priceText}>Price Range: €{booking.booking_charges}</Text>
           ) : null}
           {myTechRecord?.amount_paid &&
-          parseFloat(myTechRecord.amount_paid) > 0 &&
-          Number(booking.status) >= 7 ? (
+            parseFloat(myTechRecord.amount_paid) > 0 &&
+            Number(booking.status) >= 7 ? (
             <Text style={[styles.priceText, { color: '#059669', fontSize: 16, marginTop: 4 }]}>
               Final Quote Submitted: €{myTechRecord.amount_paid}
             </Text>
@@ -712,9 +770,6 @@ export default function TechJobDetails() {
             <Text style={styles.quoteStatusText}>
               Your final quote has been submitted. Waiting for the client to review and authorize the balance hold.
             </Text>
-            <Text style={[styles.quoteStatusText, { marginTop: 6, fontStyle: 'italic', fontSize: 13 }]}>
-              If the client requests changes or declines, you may tap "Revise Quote" below to adjust the price.
-            </Text>
           </View>
         )}
 
@@ -725,7 +780,7 @@ export default function TechJobDetails() {
               <Text style={[styles.noticeTitle, { color: "#115E59" }]}>Work In Progress</Text>
             </View>
             <Text style={[styles.noticeText, { color: "#134E48" }]}>
-              Work is underway. If additional work is discovered, tap "Quote Extra Work" below. When finished, tap "Mark As Complete".
+              Work is underway. If additional work is discovered, tap "Quote Extra Work" below. When Job Completed, tap "Mark As Complete" button.
             </Text>
           </View>
         )}
@@ -844,8 +899,8 @@ export default function TechJobDetails() {
             <Text style={styles.sectionTitle}>Problem Photos</Text>
             <View style={styles.photosGrid}>
               {images.map((img: any, idx: number) => (
-                <TouchableOpacity 
-                  key={idx} 
+                <TouchableOpacity
+                  key={idx}
                   style={styles.photoWrapper}
                   onPress={() => {
                     setSelectedImage(getImageUrl(typeof img === 'string' ? img : img.url));
@@ -865,8 +920,8 @@ export default function TechJobDetails() {
             <Text style={styles.sectionTitle}>Completion Photos</Text>
             <View style={styles.photosGrid}>
               {completion_images.map((img: any, idx: number) => (
-                <TouchableOpacity 
-                  key={idx} 
+                <TouchableOpacity
+                  key={idx}
                   style={styles.photoWrapper}
                   onPress={() => {
                     setSelectedImage(getImageUrl(typeof img === 'string' ? img : img.url));
@@ -884,7 +939,7 @@ export default function TechJobDetails() {
 
       {/* Sticky Bottom Actions by Status */}
       {isPending && (
-        <View style={styles.bottomActions}>
+        <View style={bottomBarStyle}>
           <TouchableOpacity
             style={[styles.actionBtn, styles.rejectBtn]}
             onPress={() => setRejectModalVisible(true)}
@@ -903,7 +958,7 @@ export default function TechJobDetails() {
       )}
 
       {Number(booking.status) === 2 && (
-        <View style={styles.bottomActions}>
+        <View style={bottomBarStyle}>
           <TouchableOpacity
             style={[styles.actionBtn, styles.progressBtn]}
             onPress={() => handleChangeStatus(5)}
@@ -920,9 +975,9 @@ export default function TechJobDetails() {
           </TouchableOpacity>
         </View>
       )}
-      
+
       {Number(booking.status) === 5 && (
-        <View style={styles.bottomActions}>
+        <View style={bottomBarStyle}>
           <TouchableOpacity
             style={[styles.actionBtn, styles.progressBtn]}
             onPress={() => handleChangeStatus(6)}
@@ -941,9 +996,9 @@ export default function TechJobDetails() {
       )}
 
       {Number(booking.status) === 6 && (
-        <View style={styles.bottomActions}>
+        <View style={bottomBarStyle}>
           <TouchableOpacity
-            style={[styles.actionBtn, styles.progressBtn]}
+            style={[styles.actionBtn, styles.progressBtn, { flexDirection: "row" }]}
             onPress={handleGoToAdjustPrice}
             disabled={actionLoading}
           >
@@ -953,31 +1008,18 @@ export default function TechJobDetails() {
         </View>
       )}
 
-      {Number(booking.status) === 7 && (
-        <View style={styles.bottomActions}>
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.secondaryActionBtn]}
-            onPress={handleGoToAdjustPrice}
-            disabled={actionLoading}
-          >
-            <Ionicons name="pencil-outline" size={16} color="#1A6B6B" style={{ marginRight: 6 }} />
-            <Text style={styles.secondaryActionBtnText}>Revise Quote</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       {Number(booking.status) === 3 && (
-        <View style={styles.bottomActions}>
+        <View style={bottomBarStyle}>
           <TouchableOpacity
-            style={[styles.actionBtn, styles.secondaryActionBtn]}
+            style={[styles.actionBtn, styles.secondaryActionBtn, { flex: 1.15, paddingHorizontal: 6 }]}
             onPress={() => setAddQuoteModalVisible(true)}
             disabled={actionLoading || hasPendingAddQuote}
           >
-            <Ionicons name="add-circle-outline" size={18} color="#1A6B6B" style={{ marginRight: 6 }} />
-            <Text style={styles.secondaryActionBtnText}>Quote Extra Work</Text>
+            <Ionicons name="add-circle-outline" size={17} color="#1A6B6B" style={{ marginRight: 4 }} />
+            <Text style={[styles.secondaryActionBtnText, { fontSize: 13.5 }]} numberOfLines={1}>Quote Extra Work</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.actionBtn, styles.progressBtn, { flex: 1.4 }]}
+            style={[styles.actionBtn, styles.progressBtn, { flex: 1.05, paddingHorizontal: 6 }]}
             onPress={() => {
               if (hasPendingAddQuote) {
                 Alert.alert(
@@ -990,7 +1032,7 @@ export default function TechJobDetails() {
             }}
             disabled={actionLoading}
           >
-            <Text style={styles.progressBtnText}>Mark As Complete</Text>
+            <Text style={[styles.progressBtnText, { fontSize: 13.5 }]} numberOfLines={1}>Mark As Complete</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -1219,7 +1261,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 20,
-    paddingBottom: 40,
+    paddingBottom: 110,
   },
   card: {
     backgroundColor: "#ffffff",
@@ -1327,7 +1369,9 @@ const styles = StyleSheet.create({
   },
   bottomActions: {
     flexDirection: "row",
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 24,
     backgroundColor: "#ffffff",
     borderTopWidth: 1,
     borderTopColor: "#e5e7eb",

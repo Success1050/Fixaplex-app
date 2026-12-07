@@ -10,7 +10,7 @@ export default function Welcome() {
     <View style={styles.container}>
       <View style={styles.content}>
         <Image
-          source={require("../../assets/images/2.png")}
+          source={require("../../assets/images/splash-logo.png")}
           style={styles.logo}
           resizeMode="contain"
         />

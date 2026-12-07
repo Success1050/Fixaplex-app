@@ -15,8 +15,10 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Calendar } from "react-native-calendars";
+import BrandHeader from "../../components/BrandHeader";
 import { useBookingStore } from "../../store/useBookingStore";
 import { useAuthStore } from "../../store/useAuthStore";
+import { validateDublinEircode } from "../../utils/eircode";
 
 export default function Schedule() {
   const router = useRouter();
@@ -42,6 +44,13 @@ export default function Schedule() {
   const [country, setCountry] = useState("Ireland");
 
   const savedAddress = useBookingStore((state) => state.savedAddress);
+
+  // Dynamic 5-day booking window for pre-authorized hold compliance
+  const today = new Date();
+  const minBookingDate = today.toISOString().split("T")[0];
+  const maxDateObj = new Date();
+  maxDateObj.setDate(today.getDate() + 5);
+  const maxBookingDate = maxDateObj.toISOString().split("T")[0];
 
   // Prefill address if saved in zustand or user profile and addressLine1 is empty
   useEffect(() => {
@@ -173,8 +182,12 @@ export default function Schedule() {
       return;
     }
 
-    if (!postcode.trim()) {
-      Alert.alert("Missing Eircode", "Please enter your Eircode.");
+    const eircodeResult = validateDublinEircode(postcode);
+    if (!eircodeResult.isValid) {
+      Alert.alert(
+        eircodeResult.isOutsideServiceArea ? "Service Area Notice" : "Invalid Eircode",
+        eircodeResult.errorMessage || "Please enter a valid Dublin Eircode."
+      );
       return;
     }
 
@@ -188,6 +201,7 @@ export default function Schedule() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandHeader />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
@@ -292,6 +306,14 @@ export default function Schedule() {
               setFullAddress(addressLine1, addressLine2, addressLine3, town, county, text)
             }
           />
+          {postcode.trim().length >= 3 && !validateDublinEircode(postcode).isValid && validateDublinEircode(postcode).isOutsideServiceArea && (
+            <View style={styles.eircodeWarningContainer}>
+              <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
+              <Text style={styles.eircodeWarningText}>
+                Sorry, Fixaplex is not available in your area yet. We're expanding our service coverage, so please check back soon.
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.sectionContainer}>
@@ -319,7 +341,9 @@ export default function Schedule() {
                 <Ionicons name="car-outline" size={24} color="#1A6B6B" style={styles.itemIcon} />
                 <View>
                   <Text style={styles.itemTitle}>ASAP</Text>
-                  <Text style={styles.itemSubtitle}>I need the technician right now</Text>
+                  <Text style={styles.itemSubtitle}>
+                    I need the technician right now (depends on availability).
+                  </Text>
                 </View>
               </TouchableOpacity>
 
@@ -381,7 +405,7 @@ export default function Schedule() {
             style={styles.modalDismiss}
             onPress={() => setIsTimeModalVisible(false)}
           />
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 20, Platform.OS === 'android' ? 44 : 28) }]}>
             <Text style={styles.modalTitle}>What time tomorrow?</Text>
 
             <View style={styles.timePickerMock}>
@@ -434,25 +458,38 @@ export default function Schedule() {
             style={styles.modalDismiss}
             onPress={() => setIsFutureModalVisible(false)}
           />
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom + 20, Platform.OS === 'android' ? 44 : 28) }]}>
             <Text style={styles.modalTitle}>
               {futureStep === 1 ? "Select Date" : "Select Time"}
             </Text>
 
             {futureStep === 1 ? (
               <View style={styles.calendarContainer}>
+                <View style={styles.calendarNoticeBox}>
+                  <Ionicons name="information-circle-outline" size={16} color="#0F766E" />
+                  <Text style={styles.calendarNoticeText}>
+                    Services can be scheduled up to 5 days in advance.
+                  </Text>
+                </View>
                 <Calendar
-                  onDayPress={(day: any) => setSelectedDate(day.dateString)}
+                  onDayPress={(day: any) => {
+                    if (day.dateString >= minBookingDate && day.dateString <= maxBookingDate) {
+                      setSelectedDate(day.dateString);
+                    }
+                  }}
                   markedDates={{
                     [selectedDate]: { selected: true, selectedColor: "#1A6B6B" },
                   }}
-                  minDate={new Date().toISOString().split("T")[0]}
+                  minDate={minBookingDate}
+                  maxDate={maxBookingDate}
+                  disableAllTouchEventsForDisabledDays={true}
                   theme={{
                     todayTextColor: "#1A6B6B",
                     arrowColor: "#1A6B6B",
                     textDayFontFamily: "Lato",
                     textMonthFontFamily: "Lato-Bold",
                     textDayHeaderFontFamily: "Lato",
+                    textDisabledColor: "#CBD5E1",
                   }}
                 />
               </View>
@@ -579,6 +616,25 @@ const styles = StyleSheet.create({
   inputDisabled: {
     backgroundColor: "#f3f4f6",
     color: "#4b5563",
+  },
+  eircodeWarningContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 6,
+    gap: 6,
+  },
+  eircodeWarningText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Lato",
+    color: "#B91C1C",
+    lineHeight: 16,
   },
   dropdownHeader: {
     flexDirection: "row",
@@ -719,6 +775,22 @@ const styles = StyleSheet.create({
   calendarContainer: {
     width: "100%",
     marginBottom: 24,
+  },
+  calendarNoticeBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F0FDFA",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginBottom: 12,
+    gap: 8,
+  },
+  calendarNoticeText: {
+    fontSize: 13,
+    fontFamily: "Lato-Bold",
+    color: "#0F766E",
+    flex: 1,
   },
   modalFooter: {
     alignItems: "flex-end",

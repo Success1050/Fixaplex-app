@@ -43,18 +43,30 @@ export default function TechnicianJobs() {
     fetchJobs();
   }, []);
 
+  const getJobSortTime = (job: any) => {
+    const dateStr = job.date_added || job.created_at || job.booking_date;
+    const time = dateStr ? new Date(dateStr).getTime() : 0;
+    return isNaN(time) ? 0 : time;
+  };
+
+  const sortMostRecentFirst = (a: any, b: any) => {
+    const idA = Number(a.booking_id || a.id || 0);
+    const idB = Number(b.booking_id || b.id || 0);
+    if (idA && idB && idA !== idB) {
+      return idB - idA;
+    }
+    return getJobSortTime(b) - getJobSortTime(a);
+  };
+
   // Split bookings based on status (4 is completed, others active excluding cancelled/pending)
-  // Sort active jobs: In Progress (3), Arrived (6), On My Way (5), Client Confirmed (2), etc.
+  // Sort active and completed jobs so the most recent job goes on top
   const activeJobs = bookings
     .filter(b => ![4, -1, 0].includes(Number(b.booking_status || b.status)))
-    .sort((a, b) => {
-      const priorityOrder: Record<number, number> = { 3: 1, 6: 2, 5: 3, 2: 4, 7: 5, 8: 6, 1: 7 };
-      const pA = priorityOrder[Number(a.booking_status || a.status)] || 99;
-      const pB = priorityOrder[Number(b.booking_status || b.status)] || 99;
-      return pA - pB;
-    });
+    .sort(sortMostRecentFirst);
 
-  const completedJobs = bookings.filter(b => Number(b.booking_status || b.status) === 4);
+  const completedJobs = bookings
+    .filter(b => Number(b.booking_status || b.status) === 4)
+    .sort(sortMostRecentFirst);
 
   const getStatusInfo = (statusNum: number | string, techStatus?: string | number) => {
     const s = Number(statusNum);
@@ -120,7 +132,7 @@ export default function TechnicianJobs() {
         <ScrollView
           contentContainerStyle={styles.container}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1A6B6B" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1A6B6B"]} tintColor="#1A6B6B" />}
         >
           {activeJobs.length > 0 && (
             <>

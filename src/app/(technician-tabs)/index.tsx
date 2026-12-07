@@ -56,6 +56,21 @@ export default function TechnicianHome() {
   const [rejectReason, setRejectReason] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
 
+  const getJobSortTime = (job: any) => {
+    const dateStr = job.date_added || job.created_at || job.booking_date;
+    const time = dateStr ? new Date(dateStr).getTime() : 0;
+    return isNaN(time) ? 0 : time;
+  };
+
+  const sortMostRecentFirst = (a: any, b: any) => {
+    const idA = Number(a.booking_id || a.id || a.assignment_id || 0);
+    const idB = Number(b.booking_id || b.id || b.assignment_id || 0);
+    if (idA && idB && idA !== idB) {
+      return idB - idA;
+    }
+    return getJobSortTime(b) - getJobSortTime(a);
+  };
+
   const handleToggleAvailability = async () => {
     const prev = isAvailable;
     const newVal = !isAvailable;
@@ -112,8 +127,11 @@ export default function TechnicianHome() {
       if (res.data && res.data.success) {
         console.log('recent jobs', res.data);
 
-        setPendingBookings(res.data.pending_bookings || []);
-        setBookings(res.data.bookings || []);
+        const rawPending = Array.isArray(res.data.pending_bookings) ? res.data.pending_bookings : [];
+        const rawBookings = Array.isArray(res.data.bookings) ? res.data.bookings : [];
+
+        setPendingBookings([...rawPending].sort(sortMostRecentFirst));
+        setBookings([...rawBookings].sort(sortMostRecentFirst));
         setTotalJobs(res.data.total_jobs || 0);
         setTotalEarnings(res.data.totalEarnings || 0);
 
@@ -186,6 +204,19 @@ export default function TechnicianHome() {
     router.replace("/(tabs)");
   };
 
+  const handleViewPendingJobDetails = (job: any) => {
+    const targetId = job.booking_id || job.id || job.assignment_id;
+    if (targetId) {
+      router.push({
+        pathname: `/tech-job/${targetId}` as any,
+        params: {
+          assignment_id: String(job.assignment_id || job.id || ""),
+          booking_id: String(job.booking_id || ""),
+        },
+      });
+    }
+  };
+
   const handleAcceptJob = async (assignmentId: string) => {
     try {
       setActionLoading(true);
@@ -256,16 +287,24 @@ export default function TechnicianHome() {
   };
 
   const renderHeader = () => (
-    <View style={styles.header}>
-      <Text style={styles.greeting}>{getGreeting()},{"\n"}{userData?.full_name?.split(' ')[0] || 'Technician'}</Text>
-      <View style={styles.headerRight}>
-        <TouchableOpacity style={styles.toggleButton} onPress={handleRoleToggle}>
-          <Ionicons name="people-outline" size={24} color="#1A6B6B" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.notificationIcon} onPress={() => router.push("/(technician-tabs)/notifications" as any)}>
-          <Ionicons name="notifications-outline" size={24} color="#1f2937" />
-          {unreadCount > 0 && <View style={styles.notificationBadge} />}
-        </TouchableOpacity>
+    <View style={styles.headerWrapper}>
+      <View style={styles.brandRow}>
+        <Text style={styles.brandTitle}>
+          <Text style={{ color: "#1B3A5C" }}>FIX</Text>
+          <Text style={{ color: "#1B9AAA" }}>APLEX</Text>
+        </Text>
+      </View>
+      <View style={styles.header}>
+        <Text style={styles.greeting}>{getGreeting()},{"\n"}{userData?.full_name?.split(' ')[0] || 'Technician'}</Text>
+        <View style={styles.headerRight}>
+          <TouchableOpacity style={styles.toggleButton} onPress={handleRoleToggle}>
+            <Ionicons name="people-outline" size={24} color="#1A6B6B" />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.notificationIcon} onPress={() => router.push("/(technician-tabs)/notifications" as any)}>
+            <Ionicons name="notifications-outline" size={24} color="#1f2937" />
+            {unreadCount > 0 && <View style={styles.notificationBadge} />}
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -280,12 +319,12 @@ export default function TechnicianHome() {
         <ScrollView
           contentContainerStyle={styles.container}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1A6B6B" />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={["#1A6B6B"]} tintColor="#1A6B6B" />}
         >
           {renderHeader()}
 
           {/* Prominent Availability Card (Tech Items 5, 18) */}
-          <TouchableOpacity 
+          <TouchableOpacity
             style={[styles.availabilityCard, isAvailable ? styles.availabilityCardOnline : styles.availabilityCardOffline]}
             activeOpacity={0.85}
             disabled={togglingAvailability}
@@ -310,7 +349,12 @@ export default function TechnicianHome() {
           </TouchableOpacity>
 
           {pendingBookings.map((job: any, idx: number) => (
-            <View key={idx} style={styles.pendingCard}>
+            <TouchableOpacity
+              key={job.assignment_id || job.booking_id || job.id || idx}
+              style={styles.pendingCard}
+              activeOpacity={0.9}
+              onPress={() => handleViewPendingJobDetails(job)}
+            >
               <View style={styles.pendingCardHeader}>
                 <View style={{ flex: 1, marginRight: 12 }}>
                   <Text style={styles.notificationTitleWhite}>New Job Assigned!</Text>
@@ -332,6 +376,13 @@ export default function TechnicianHome() {
                   <Text style={styles.rejectButtonText}>Reject</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
+                  style={[styles.actionButton, styles.viewDetailsButton]}
+                  onPress={() => handleViewPendingJobDetails(job)}
+                  disabled={actionLoading}
+                >
+                  <Text style={styles.viewDetailsButtonText}>View Details</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
                   style={[styles.actionButton, styles.acceptButton]}
                   onPress={() => handleAcceptJob(job.assignment_id || job.id)}
                   disabled={actionLoading}
@@ -339,7 +390,7 @@ export default function TechnicianHome() {
                   <Text style={styles.acceptButtonText}>Accept Job</Text>
                 </TouchableOpacity>
               </View>
-            </View>
+            </TouchableOpacity>
           ))}
 
           <Text style={styles.sectionTitle}>This week</Text>
@@ -474,11 +525,25 @@ const styles = StyleSheet.create({
     padding: 24,
     paddingBottom: 60,
   },
+  headerWrapper: {
+    marginBottom: 20,
+  },
+  brandRow: {
+    paddingVertical: 4,
+    marginBottom: 10,
+  },
+  brandTitle: {
+    fontSize: 26,
+    fontFamily: "DemoOsbert-Bold",
+    color: "#1A6B6B",
+    letterSpacing: 2.5,
+    fontWeight: "800",
+  },
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 24,
+    marginBottom: 4,
   },
   headerRight: {
     flexDirection: "row",
@@ -562,20 +627,33 @@ const styles = StyleSheet.create({
   },
   actionButtonsRow: {
     flexDirection: "row",
-    gap: 12,
+    gap: 8,
   },
   actionButton: {
     flex: 1,
     paddingVertical: 12,
+    paddingHorizontal: 6,
     borderRadius: 12,
     alignItems: "center",
+    justifyContent: "center",
   },
   rejectButton: {
-    backgroundColor: "#ffffff20",
+    backgroundColor: "#DC2626",
   },
   rejectButtonText: {
     color: "#ffffff",
     fontFamily: "Lato-Bold",
+    fontSize: 13,
+  },
+  viewDetailsButton: {
+    backgroundColor: "#1A6B6B",
+    borderWidth: 1,
+    borderColor: "#2dd4bf40",
+  },
+  viewDetailsButtonText: {
+    color: "#ffffff",
+    fontFamily: "Lato-Bold",
+    fontSize: 13,
   },
   acceptButton: {
     backgroundColor: "#10b981",
@@ -583,6 +661,7 @@ const styles = StyleSheet.create({
   acceptButtonText: {
     color: "#ffffff",
     fontFamily: "Lato-Bold",
+    fontSize: 13,
   },
   sectionTitle: {
     fontSize: 14,

@@ -140,9 +140,10 @@ export default function Profile() {
             title="Address" 
             subtitle="Manage your address" 
             color="#10b981" 
+            hideBorder
             onPress={() => isGuest ? router.push("/login") : router.push("/manage-address" as any)}
           />
-          <ProfileOption 
+          {/* <ProfileOption 
             icon="card-outline" 
             title="Payment Methods" 
             subtitle={
@@ -155,7 +156,7 @@ export default function Profile() {
             color="#8b5cf6" 
             hideBorder
             onPress={() => (isGuest ? router.push("/login") : router.push("/payment-methods" as any))}
-          />
+          /> */}
         </View>
 
         <Text style={styles.sectionTitle}>Support & Contact</Text>

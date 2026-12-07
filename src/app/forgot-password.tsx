@@ -167,7 +167,10 @@ export default function ForgotPassword() {
       </TouchableOpacity>
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          step === "reset" && { justifyContent: "flex-start", paddingTop: Platform.OS === "ios" ? 85 : 75 },
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -335,7 +338,7 @@ const styles = StyleSheet.create({
     padding: 24,
     justifyContent: "center",
     paddingTop: Platform.OS === "ios" ? 80 : 70,
-    paddingBottom: 40,
+    paddingBottom: 220,
   },
   backButton: {
     position: "absolute",
@@ -440,7 +443,7 @@ const styles = StyleSheet.create({
     marginTop: 28,
   },
   link: {
-    color: "#0284C7",
+    color: "#1A6B6B",
     fontSize: 15,
     fontFamily: "Lato-Bold",
   },

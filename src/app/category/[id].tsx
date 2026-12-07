@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import axios from "axios";
 import { BASE_URL } from "../../config/api";
 import { useBookingStore } from "../../store/useBookingStore";
+import BrandHeader from "../../components/BrandHeader";
 
 export default function CategoryServicesScreen() {
   const router = useRouter();
@@ -50,23 +51,9 @@ export default function CategoryServicesScreen() {
         setPricingCharge(extractedCharge);
         setCharges(extractedCharge);
         
-        // Auto-expand first section so services are immediately visible and selectable
-        let firstId: string | null = null;
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          firstId = String(res.data[0].id);
-        } else if (res.data?.categories && res.data.categories.length > 0) {
-          firstId = String(res.data.categories[0].id);
-        } else if (res.data?.sub_categories && res.data.sub_categories.length > 0) {
-          firstId = String(res.data.sub_categories[0].id);
-        } else if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-          firstId = String(res.data.data[0].id);
-        }
-        if (firstId) {
-          setExpandedSections({ [firstId]: true });
-          setInitialExpandedId(firstId);
-        } else {
-          setExpandedSections({});
-        }
+        // Sub service categories are collapsed by default to give customers a broader overview
+        setExpandedSections({});
+        setInitialExpandedId(null);
       } catch (err) {
         console.error("Failed to fetch category services:", err);
       } finally {
@@ -116,6 +103,7 @@ export default function CategoryServicesScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandHeader />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
@@ -173,11 +161,11 @@ export default function CategoryServicesScreen() {
                     onPress={() => toggleSection(section.id)}
                     activeOpacity={0.7}
                   >
-                    <Text style={[styles.sectionTitle, isExpanded && { color: '#9ca3af' }]}>{section.name}</Text>
+                    <Text style={styles.sectionTitle}>{section.name}</Text>
                     <Ionicons 
                       name={isExpanded ? "chevron-up" : "chevron-down"} 
                       size={20} 
-                      color="#9ca3af" 
+                      color={isExpanded ? "#1A6B6B" : "#64748B"} 
                     />
                   </TouchableOpacity>
                   
@@ -188,7 +176,10 @@ export default function CategoryServicesScreen() {
                         return (
                           <TouchableOpacity 
                             key={service.id} 
-                            style={styles.serviceItem}
+                            style={[
+                              styles.serviceItem,
+                              isSelected && styles.serviceItemSelected,
+                            ]}
                             onPress={() => {
                               setSelectedServiceId(service.id.toString());
                               setSelectedServiceName(service.name);
@@ -201,8 +192,8 @@ export default function CategoryServicesScreen() {
                               {isSelected && <View style={styles.radioInner} />}
                             </View>
                             <View style={styles.serviceTextContainer}>
-                              <Text style={[styles.serviceName, isSelected && { color: '#1f2937' }]}>{service.name}</Text>
-                              <Text style={styles.servicePrice}>€{service.min_price} - €{service.max_price}</Text>
+                              <Text style={[styles.serviceName, isSelected && styles.serviceNameSelected]}>{service.name}</Text>
+                              <Text style={[styles.servicePrice, isSelected && styles.servicePriceSelected]}>€{service.min_price} - €{service.max_price}</Text>
                             </View>
                           </TouchableOpacity>
                         );
@@ -338,29 +329,39 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
   },
   sectionTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontFamily: 'Lato-Bold',
-    color: '#334155',
+    color: '#0F172A',
   },
   servicesList: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 14,
     paddingBottom: 16,
   },
   serviceItem: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 20,
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginBottom: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  serviceItemSelected: {
+    backgroundColor: '#F0FDFA',
+    borderColor: '#1A6B6B',
   },
   radioCircle: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    borderWidth: 1.5,
-    borderColor: '#d1d5db',
+    borderWidth: 2,
+    borderColor: '#94A3B8',
     marginRight: 14,
-    marginTop: 2,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: '#FFFFFF',
   },
   radioCircleSelected: {
     borderColor: '#1A6B6B',
@@ -375,15 +376,21 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   serviceName: {
-    fontSize: 15,
-    fontFamily: 'Lato',
-    color: '#64748b',
-    marginBottom: 4,
+    fontSize: 15.5,
+    fontFamily: 'Lato-Bold',
+    color: '#1E293B',
+    marginBottom: 3,
+  },
+  serviceNameSelected: {
+    color: '#0F172A',
   },
   servicePrice: {
-    fontSize: 13,
-    fontFamily: 'Lato',
-    color: '#94a3b8',
+    fontSize: 14,
+    fontFamily: 'Lato-Bold',
+    color: '#0F766E',
+  },
+  servicePriceSelected: {
+    color: '#115E59',
   },
   noServicesText: {
     fontFamily: 'Lato',

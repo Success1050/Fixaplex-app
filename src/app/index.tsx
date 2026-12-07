@@ -66,11 +66,10 @@ export default function Index() {
         style={styles.logo}
         resizeMode="contain"
       />
-      <Image
-        source={require("../../assets/images/fixaplex-text.png")}
-        style={styles.brandWordmark}
-        resizeMode="contain"
-      />
+      <Text style={styles.brandWordmarkText}>
+        <Text style={{ color: "#1B3A5C" }}>Fix</Text>
+        <Text style={{ color: "#1B9AAA" }}>aplex</Text>
+      </Text>
     </View>
   );
 }
@@ -86,10 +85,11 @@ const styles = StyleSheet.create({
     width: 105,
     height: 105,
   },
-  brandWordmark: {
-    width: 125,
-    height: 39,
-    marginTop: 8,
+  brandWordmarkText: {
+    fontFamily: "DemoOsbert",
+    fontSize: 34,
+    letterSpacing: 0.5,
+    marginTop: 12,
   },
 });
 

@@ -18,7 +18,7 @@ export default function RoleSelection() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
-        <Text style={styles.title}>What do you want to do</Text>
+        <Text style={styles.title}>What do you want to do?</Text>
 
         <View style={styles.cardsContainer}>
           <TouchableOpacity 

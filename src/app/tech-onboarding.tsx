@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, StyleSheet, SafeAreaView, Platform, ScrollView, TouchableOpacity, ActivityIndicator, Alert, TextInput } from "react-native";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, FontAwesome5, MaterialIcons } from "@expo/vector-icons";
 import axios from "axios";
 import * as SecureStore from "expo-secure-store";
@@ -11,6 +12,7 @@ import { useAuthStore } from "../store/useAuthStore";
 
 export default function TechOnboarding() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const userData = useAuthStore(state => state.userData);
   const setUserData = useAuthStore(state => state.setUserData);
   
@@ -195,6 +197,7 @@ export default function TechOnboarding() {
             placeholderTextColor="#9ca3af" 
             value={areas} 
             onChangeText={setAreas} 
+            multiline={true}
           />
         </View>
 
@@ -221,7 +224,17 @@ export default function TechOnboarding() {
         </View>
       </ScrollView>
 
-      <View style={styles.footer}>
+      <View
+        style={[
+          styles.footer,
+          {
+            paddingBottom: Math.max(
+              insets.bottom + 16,
+              Platform.OS === "android" ? 44 : 24
+            ),
+          },
+        ]}
+      >
         <TouchableOpacity 
           style={[styles.primaryButton, (selectedServices.length === 0 || !govIdDoc || submitting) && styles.buttonDisabled]}
           onPress={handleSwitchAccount}
@@ -381,14 +394,16 @@ const styles = StyleSheet.create({
     fontFamily: "Lato-Bold",
   },
   textInput: {
-    height: 54,
+    minHeight: 84,
     borderWidth: 1,
     borderColor: '#e5e7eb',
     borderRadius: 14,
     paddingHorizontal: 16,
+    paddingVertical: 12,
     fontSize: 15,
     fontFamily: 'Lato',
     color: '#1f2937',
     backgroundColor: '#ffffff',
+    textAlignVertical: 'top',
   }
 });

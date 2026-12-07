@@ -298,8 +298,8 @@ export default function TechnicianProfile() {
           </TouchableOpacity>
           <View style={styles.divider} />
 
-          {/* Bank & Payout Details */}
-          <TouchableOpacity
+          {/* Bank & Payout Details removed per request */}
+          {/* <TouchableOpacity
             style={styles.menuItem}
             activeOpacity={0.7}
             onPress={() => router.push("/bank-details" as any)}
@@ -317,7 +317,7 @@ export default function TechnicianProfile() {
             </View>
             <Ionicons name="chevron-forward" size={20} color="#d1d5db" />
           </TouchableOpacity>
-          <View style={styles.divider} />
+          <View style={styles.divider} /> */}
 
           {/* Notifications */}
           <TouchableOpacity

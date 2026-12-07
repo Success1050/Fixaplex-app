@@ -117,6 +117,12 @@ export default function AdjustPrice() {
         </Text>
 
         <Text style={styles.label}>Your Final Quote</Text>
+        <View style={styles.quoteNoticeBox}>
+          <Ionicons name="alert-circle" size={18} color="#dc2626" style={styles.quoteNoticeIcon} />
+          <Text style={styles.quoteNoticeText}>
+            <Text style={styles.quoteNoticeBold}>Your Final Quote - This can't be amended once sent.</Text> Ensure to negotiate where possible before sending quote to customer for approval.
+          </Text>
+        </View>
         <View style={styles.inputContainer}>
           <Text style={styles.currencyPrefix}>€</Text>
           <TextInput 
@@ -214,6 +220,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     height: 50,
     marginBottom: 32,
+  },
+  quoteNoticeBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: "#fef2f2",
+    borderWidth: 1,
+    borderColor: "#fecaca",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+    gap: 8,
+  },
+  quoteNoticeIcon: {
+    marginTop: 1,
+  },
+  quoteNoticeText: {
+    flex: 1,
+    fontSize: 13,
+    fontFamily: "Lato",
+    color: "#b91c1c",
+    lineHeight: 18,
+  },
+  quoteNoticeBold: {
+    fontFamily: "Lato-Bold",
+    fontWeight: "700",
+    color: "#991b1b",
   },
   currencyPrefix: {
     fontSize: 16,

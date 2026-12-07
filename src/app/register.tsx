@@ -19,6 +19,8 @@ import axios from "axios";
 import { Ionicons, MaterialIcons, FontAwesome5 } from "@expo/vector-icons";
 import { BASE_URL } from "../config/api";
 import { useAuthStore } from "../store/useAuthStore";
+import { useBookingStore } from "../store/useBookingStore";
+import BrandHeader from "../components/BrandHeader";
 
 const SERVICE_OPTIONS = [
   { id: "2", title: "Plumber", icon: "water-outline", type: "ionicons", color: "#0284c7", bg: "#e0f2fe" },
@@ -34,16 +36,33 @@ export default function Register() {
   const [techStep, setTechStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(false);
 
+  // Guest details pre-fill (when continuing from guest checkout)
+  const guestName = useBookingStore(state => state.guestName);
+  const guestEmail = useBookingStore(state => state.guestEmail);
+  const guestPhone = useBookingStore(state => state.guestPhone);
+  const addressLine1 = useBookingStore(state => state.addressLine1);
+  const town = useBookingStore(state => state.town);
+  const county = useBookingStore(state => state.county);
+  const postcode = useBookingStore(state => state.postcode);
+  const fullGuestAddress = [addressLine1, town, county, postcode].filter(Boolean).join(", ");
+
   // Shared state
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
+  const [name, setName] = useState(guestName || "");
+  const [email, setEmail] = useState(guestEmail || "");
+  const [phone, setPhone] = useState(guestPhone || "");
+  const [address, setAddress] = useState(fullGuestAddress || "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [profilePic, setProfilePic] = useState<ImagePicker.ImagePickerAsset | null>(null);
+
+  React.useEffect(() => {
+    if (!name && guestName) setName(guestName);
+    if (!email && guestEmail) setEmail(guestEmail);
+    if (!phone && guestPhone) setPhone(guestPhone);
+    if (!address && fullGuestAddress) setAddress(fullGuestAddress);
+  }, [guestName, guestEmail, guestPhone, fullGuestAddress]);
 
   // Technician state
   const [areas, setAreas] = useState("");
@@ -435,7 +454,14 @@ export default function Register() {
 
       <View style={styles.inputContainer}>
         <Text style={styles.label}>Service Areas *</Text>
-        <TextInput style={styles.input} placeholder="Enter service areas (e.g. Dublin 1 - 24, County Dublin)" placeholderTextColor="#9ca3af" value={areas} onChangeText={setAreas} />
+        <TextInput 
+          style={styles.serviceAreaInput} 
+          placeholder="Enter service areas (e.g. Dublin 1 - 24, County Dublin)" 
+          placeholderTextColor="#9ca3af" 
+          value={areas} 
+          onChangeText={setAreas}
+          multiline={true}
+        />
       </View>
 
       <TouchableOpacity 
@@ -584,6 +610,7 @@ export default function Register() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+        <BrandHeader style={{ marginBottom: 12 }} />
         
         {/* Render Main Header only on Step 1 (or Client) */}
         {(role === 'client' || techStep === 1) && (
@@ -708,6 +735,19 @@ const styles = StyleSheet.create({
     backgroundColor: "#f9fafb",
     fontFamily: 'Lato',
     color: "#1f2937",
+  },
+  serviceAreaInput: {
+    minHeight: 84,
+    borderWidth: 1,
+    borderColor: "#e5e7eb",
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 15,
+    backgroundColor: "#f9fafb",
+    fontFamily: 'Lato',
+    color: "#1f2937",
+    textAlignVertical: "top",
   },
   passwordWrapper: {
     height: 52,

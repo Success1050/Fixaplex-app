@@ -2,21 +2,44 @@ import { Ionicons } from "@expo/vector-icons";
 import axios from "axios";
 import { useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useState, useEffect } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BASE_URL } from "../config/api";
 import { useAuthStore } from "../store/useAuthStore";
+import { useBookingStore } from "../store/useBookingStore";
+import BrandHeader from "../components/BrandHeader";
 
 export default function Login() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const setUserData = useAuthStore(state => state.setUserData);
   const setRoleStore = useAuthStore(state => state.setRole);
 
   const [role, setRole] = useState<'client' | 'technician'>('client');
-  const [email, setEmail] = useState("");
+  const guestEmail = useBookingStore(state => state.guestEmail);
+  const [email, setEmail] = useState(guestEmail || "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!email && guestEmail) {
+      setEmail(guestEmail);
+    }
+  }, [guestEmail]);
 
   const handleLogin = async () => {
     if (!email || !password) {
@@ -157,138 +180,165 @@ export default function Login() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-    >
-      <View style={styles.header}>
-        <Text style={styles.title}>
-          <Text style={styles.titleTeal}>Home Services,{"\n"}</Text>
-          <Text style={styles.titleBlue}>Made Easy</Text>
-        </Text>
-        <Text style={styles.subtitle}>
-          {role === 'client'
-            ? "Login to Connect with a Verified Local Technician"
-            : "Login to Earn on Fixaplex"}
-        </Text>
-      </View>
-
-      {/* Role Tabs */}
-      <View style={styles.tabContainer}>
-        <TouchableOpacity
-          style={[styles.tab, role === 'client' && styles.activeTab]}
-          onPress={() => setRole('client')}
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingTop: Math.max(insets.top, Platform.OS === "android" ? 44 : 20) },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          bounces={false}
         >
-          <Text style={[styles.tabText, role === 'client' && styles.activeTabText]}>Client</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tab, role === 'technician' && styles.activeTab]}
-          onPress={() => setRole('technician')}
-        >
-          <Text style={[styles.tabText, role === 'technician' && styles.activeTabText]}>Technician</Text>
-        </TouchableOpacity>
-      </View>
+          <BrandHeader style={{ marginBottom: 12 }} />
+          <View style={styles.header}>
+            <View style={styles.titleContainer}>
+              <Text style={styles.titleTeal}>Home Services,</Text>
+              <Text style={styles.titleBlue}>Made Easy</Text>
+            </View>
+            <Text style={styles.subtitle}>
+              {role === 'client'
+                ? "Login to Connect with a Verified Local Technician"
+                : "Login to Earn on Fixaplex"}
+            </Text>
+          </View>
 
-      <View style={styles.form}>
-        <View style={styles.inputContainer}>
-          <Text style={styles.label}>Email Address</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter your email"
-            placeholderTextColor="#9ca3af"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={email}
-            onChangeText={setEmail}
-          />
-        </View>
-
-        <View style={styles.inputContainer}>
-          <Text style={styles.label}>Password</Text>
-          <View style={styles.passwordWrapper}>
-            <TextInput
-              style={styles.passwordInput}
-              placeholder="Enter your password"
-              placeholderTextColor="#9ca3af"
-              secureTextEntry={!showPassword}
-              value={password}
-              onChangeText={setPassword}
-            />
+          {/* Role Tabs */}
+          <View style={styles.tabContainer}>
             <TouchableOpacity
-              style={styles.eyeButton}
-              onPress={() => setShowPassword(!showPassword)}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={[styles.tab, role === 'client' && styles.activeTab]}
+              onPress={() => setRole('client')}
             >
-              <Ionicons
-                name={showPassword ? "eye-off-outline" : "eye-outline"}
-                size={22}
-                color="#6b7280"
-              />
+              <Text style={[styles.tabText, role === 'client' && styles.activeTabText]}>Client</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tab, role === 'technician' && styles.activeTab]}
+              onPress={() => setRole('technician')}
+            >
+              <Text style={[styles.tabText, role === 'technician' && styles.activeTabText]}>Technician</Text>
             </TouchableOpacity>
           </View>
-        </View>
 
-        <TouchableOpacity
-          style={styles.forgotPasswordContainer}
-          onPress={() => router.push("/forgot-password" as any)}
-        >
-          <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
-        </TouchableOpacity>
+          <View style={styles.form}>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Email Address</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter your email"
+                placeholderTextColor="#9ca3af"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                value={email}
+                onChangeText={setEmail}
+              />
+            </View>
 
-        <TouchableOpacity
-          style={[styles.button, loading && styles.buttonDisabled]}
-          onPress={handleLogin}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color="#ffffff" />
-          ) : (
-            <Text style={styles.buttonText}>Login as {role === 'client' ? 'Client' : 'Technician'}</Text>
-          )}
-        </TouchableOpacity>
-      </View>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Password</Text>
+              <View style={styles.passwordWrapper}>
+                <TextInput
+                  style={styles.passwordInput}
+                  placeholder="Enter your password"
+                  placeholderTextColor="#9ca3af"
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <TouchableOpacity
+                  style={styles.eyeButton}
+                  onPress={() => setShowPassword(!showPassword)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Ionicons
+                    name={showPassword ? "eye-off-outline" : "eye-outline"}
+                    size={22}
+                    color="#6b7280"
+                  />
+                </TouchableOpacity>
+              </View>
+            </View>
 
-      <View style={styles.footer}>
-        <Text style={styles.footerText}>Don't have an account? </Text>
-        <TouchableOpacity onPress={() => router.push("/role-selection" as any)}>
-          <Text style={styles.link}>Register</Text>
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
+            <TouchableOpacity
+              style={styles.forgotPasswordContainer}
+              onPress={() => router.push("/forgot-password" as any)}
+            >
+              <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.button, loading && styles.buttonDisabled]}
+              onPress={handleLogin}
+              disabled={loading}
+            >
+              {loading ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.buttonText}>Login as {role === 'client' ? 'Client' : 'Technician'}</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>Don't have an account? </Text>
+            <TouchableOpacity onPress={() => router.push("/role-selection" as any)}>
+              <Text style={styles.link}>Register</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#ffffff",
+  },
   container: {
     flex: 1,
     backgroundColor: "#ffffff",
-    padding: 24,
-    justifyContent: "center",
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 24,
+    paddingBottom: Platform.OS === "android" ? 140 : 40,
   },
   header: {
     marginBottom: 24,
     alignItems: "center",
   },
-  title: {
-    fontSize: 28,
-    fontFamily: "DemoOsbert-Bold",
+  titleContainer: {
+    alignItems: "center",
     marginBottom: 8,
-    textAlign: "center",
-    lineHeight: 36,
   },
   titleTeal: {
+    fontSize: 32,
+    fontFamily: "DemoOsbert-Bold",
     color: "#1A6B6B",
+    textAlign: "center",
+    lineHeight: 38,
   },
   titleBlue: {
-    color: "#0284C7",
+    fontSize: 26,
+    fontFamily: "DemoOsbert-Bold",
+    color: "#5DD9D9",
+    textAlign: "center",
+    lineHeight: 32,
   },
   subtitle: {
     fontSize: 15,
     fontFamily: "Lato",
     color: "#6b7280",
-    textAlign: "center",
+    textAlign: "left",
+    alignSelf: "stretch",
     lineHeight: 22,
-    paddingHorizontal: 16,
+    marginTop: 4,
   },
   tabContainer: {
     flexDirection: 'row',

@@ -12,14 +12,17 @@ import {
   Image,
   Alert,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import BrandHeader from "../../components/BrandHeader";
 import { useBookingStore } from "../../store/useBookingStore";
 
 export default function Details() {
   const router = useRouter();
+  const params = useLocalSearchParams();
+  const fromReview = params.from === "review";
   const insets = useSafeAreaInsets();
 
   const serviceId = useBookingStore((state) => state.serviceId);
@@ -27,6 +30,7 @@ export default function Details() {
   const setIssueDescription = useBookingStore((state) => state.setIssueDescription);
   const images = useBookingStore((state) => state.images);
   const addImage = useBookingStore((state) => state.addImage);
+  const addImages = useBookingStore((state) => state.addImages);
   const removeImage = useBookingStore((state) => state.removeImage);
 
   // Validate service selection only on initial mount if accessed without selecting a service
@@ -46,21 +50,23 @@ export default function Details() {
     }
   }, []);
 
-  const isFormValid = issueDescription.trim().length > 0 && images.length >= 3;
+  const isFormValid = issueDescription.trim().length > 0 && images.length >= 1;
 
   const pickImageFromLibrary = async () => {
     if (images.length >= 6) {
       Alert.alert("Limit reached", "You can upload a maximum of 6 images.");
       return;
     }
+    const remaining = 6 - images.length;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       quality: 0.7,
-      allowsMultipleSelection: false,
+      allowsMultipleSelection: true,
+      selectionLimit: remaining,
     });
 
-    if (!result.canceled && result.assets && result.assets[0]) {
-      addImage(result.assets[0]);
+    if (!result.canceled && result.assets && result.assets.length > 0) {
+      addImages(result.assets.slice(0, remaining));
     }
   };
 
@@ -97,18 +103,23 @@ export default function Details() {
       Alert.alert("Required Field", "Please describe the problem.");
       return;
     }
-    if (images.length < 3) {
+    if (images.length < 1) {
       Alert.alert(
-        "Photos Required",
-        "Please add at least 3 photos (min 3, max 6) to help technicians assess the job accurately."
+        "Photo Required",
+        "Please add at least 1 photo (min 1, max 6) to help technicians assess the job accurately."
       );
       return;
     }
-    router.push("/booking/schedule");
+    if (fromReview) {
+      router.push("/booking/review" as any);
+    } else {
+      router.push("/booking/schedule");
+    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandHeader />
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
@@ -146,8 +157,8 @@ export default function Details() {
             <Text style={styles.photoHeading}>
               Add Photos <Text style={styles.requiredAsterisk}>*</Text>
             </Text>
-            <Text style={[styles.photoCount, images.length >= 3 && styles.photoCountValid]}>
-              {images.length}/6 (min 3)
+            <Text style={[styles.photoCount, images.length >= 1 && styles.photoCountValid]}>
+              {images.length}/6 (min 1)
             </Text>
           </View>
           <Text style={styles.hint}>
@@ -193,7 +204,7 @@ export default function Details() {
             <Text
               style={[styles.nextButtonText, !isFormValid && styles.nextButtonTextDisabled]}
             >
-              Next
+              {fromReview ? "Save & Return to Review" : "Next"}
             </Text>
           </TouchableOpacity>
         </View>

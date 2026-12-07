@@ -3,7 +3,7 @@ import { initStripe, useStripe } from "@stripe/stripe-react-native";
 import axios from "axios";
 import { useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +21,7 @@ import { BASE_URL } from "../../config/api";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
 import { FIXAPLEX_SERVICE_CATALOG } from "../../utils/serviceCatalog";
+import BrandHeader from "../../components/BrandHeader";
 
 export default function BookingTerms() {
   const router = useRouter();
@@ -58,6 +59,12 @@ export default function BookingTerms() {
 
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
+  const [termsTab, setTermsTab] = useState<'all' | 'booking' | 'privacy' | 'cancellation'>('all');
+
+  const openTerms = (tab: 'all' | 'booking' | 'privacy' | 'cancellation' = 'all') => {
+    setTermsTab(tab);
+    setShowTermsModal(true);
+  };
   const [loading, setLoading] = useState(false);
 
   const fullAddress = [addressLine1, addressLine2, addressLine3, town, county, postcode]
@@ -80,10 +87,45 @@ export default function BookingTerms() {
   // Formatted amounts
   const displayMin = minNum % 1 === 0 ? minNum.toFixed(0) : minNum.toFixed(2);
   const displayMax = maxNum % 1 === 0 ? maxNum.toFixed(0) : maxNum.toFixed(2);
+  const displayCharges = chargesNum % 1 === 0 ? chargesNum.toFixed(0) : chargesNum.toFixed(2);
+  const displayHold = holdAmount % 1 === 0 ? holdAmount.toFixed(0) : holdAmount.toFixed(2);
 
   const formattedMax = maxNum.toFixed(2);
   const formattedCharges = chargesNum.toFixed(2);
   const formattedHold = holdAmount.toFixed(2);
+
+  const resolvedCategoryName = categoryName || catalogItem?.name || "Plumbing";
+
+  const getTimingFormatted = () => {
+    if (timingType === "Future") {
+      return `${selectedDate}${selectedTime ? ` • ${selectedTime}` : ''}`;
+    }
+    if (timingType === "Tomorrow") {
+      return `Tomorrow${selectedTime ? ` • ${selectedTime}` : ''}`;
+    }
+    if (timingType === "ASAP") {
+      return "ASAP (Technician arriving soon)";
+    }
+    return timingType || "Scheduled Service";
+  };
+
+  const getCallOutCharge = () => {
+    const sName = (categoryName || catalogItem?.name || "").toLowerCase();
+    if (sName.includes("plumb") || sName.includes("pipe") || sName.includes("leak") || sName.includes("tap")) {
+      return "120.00";
+    }
+    if (sName.includes("electr") || sName.includes("wire") || sName.includes("light") || sName.includes("socket")) {
+      return "120.00";
+    }
+    if (sName.includes("clean") || sName.includes("carpet") || sName.includes("sofa")) {
+      return "60.00";
+    }
+    if (sName.includes("handy") || sName.includes("furniture") || sName.includes("assembl")) {
+      return "80.00";
+    }
+    return minNum ? minNum.toFixed(2) : "120.00";
+  };
+  const callOutCharge = getCallOutCharge();
 
   const renderServiceIcon = () => {
     const sName = (categoryName || catalogItem?.name || "").toLowerCase();
@@ -150,22 +192,18 @@ export default function BookingTerms() {
       createdAt: new Date().toISOString(),
     });
 
-    const navigateToBookings = () => {
-      reset();
-      router.replace("/(tabs)/jobs" as any);
-    };
-
-    Alert.alert(
-      bookingCode ? `Booking Confirmed (${bookingCode})` : "Booking Confirmed!",
-      cleanMsg,
-      [
-        {
-          text: "View Status",
-          onPress: navigateToBookings,
-        },
-      ],
-      { cancelable: false }
-    );
+    // Step 1 Deposit successfully paid - proceed to Step 2: Card Hold Authorisation
+    router.replace({
+      pathname: "/booking/hold" as any,
+      params: {
+        booking_id: String(bookingId || activeBookingId || ""),
+        booking_code: String(bookingCode || ""),
+        service_name: String(categoryName || "Service Request"),
+        deposit_amount: String(depositAmount),
+        hold_amount: String(formattedHold),
+        max_price: String(formattedMax),
+      },
+    });
   };
 
   const handleSecureBooking = async () => {
@@ -213,8 +251,14 @@ export default function BookingTerms() {
       // Contact Details
       const contactName = userData?.full_name || userData?.name || guestName || "";
       const contactPhone = userData?.phone || userData?.phone_number || guestPhone || "";
+      const contactEmail = userData?.email || guestEmail || "";
       if (contactName) formData.append("full_name", contactName);
       if (contactPhone) formData.append("phone_number", contactPhone);
+      if (contactEmail) {
+        formData.append("email", contactEmail);
+        formData.append("user_email", contactEmail);
+        formData.append("customer_email", contactEmail);
+      }
 
       // Notes
       formData.append("notes", issueDescription || "");
@@ -404,6 +448,9 @@ export default function BookingTerms() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      {/* Top Brand Banner */}
+      <BrandHeader />
+
       {/* Top Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -413,104 +460,101 @@ export default function BookingTerms() {
         >
           <Ionicons name="chevron-back" size={22} color="#0F172A" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Review & secure booking</Text>
+        <Text style={styles.headerTitle}>Review & Secure Booking</Text>
       </View>
 
       <ScrollView
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Card 1: Estimated Service Cost */}
-        <View style={styles.costCard}>
-          <View style={styles.costCardHeader}>
-            <View style={styles.costIconCircle}>{renderServiceIcon()}</View>
-            <View style={styles.costHeaderTexts}>
-              <Text style={styles.costSectionLabel}>ESTIMATED SERVICE COST</Text>
-              <Text style={styles.costPriceRange}>
-                €{displayMin} – €{displayMax}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.costExplainer}>
-            Indicative estimate only. Your technician will inspect the issue and confirm a final quote before work begins.
-          </Text>
-        </View>
-
-        {/* Card 2: Payment Today */}
-        <View style={styles.paymentTodayCard}>
-          <View style={styles.cardTopRow}>
-            <View style={styles.cardIconCircle}>
-              <Ionicons name="card-outline" size={22} color="#0F766E" />
-            </View>
-            <View style={styles.paymentTodayTitleRow}>
-              <Text style={styles.cardMainTitle}>Payment today</Text>
-              <View style={styles.chargedNowBadge}>
-                <Text style={styles.chargedNowBadgeText}>Charged now</Text>
-              </View>
-            </View>
-            <Text style={styles.paymentTodayAmount}>€{formattedCharges}</Text>
-          </View>
-          <Text style={styles.cardSubText}>
-            Booking payment. Credited in full towards your final approved job price.
-          </Text>
-        </View>
-
-        {/* Card 3: Temporary Card Authorisation */}
+        {/* Card 1: Temporary Card Authorisation */}
         <View style={styles.authHoldCard}>
           <View style={styles.cardTopRow}>
             <View style={styles.cardIconCircle}>
-              <Ionicons name="shield-checkmark-outline" size={22} color="#0F766E" />
+              <Ionicons name="shield-checkmark-outline" size={20} color="#1A6B6B" />
             </View>
-            <Text style={styles.cardMainTitleAuth}>Temporary card authorisation</Text>
+            <Text style={styles.cardMainTitleAuth}>TEMPORARY CARD AUTHORIZATION</Text>
             <Text style={styles.authHoldAmount}>Up to €{formattedHold}</Text>
           </View>
           <Text style={styles.cardSubText}>
-            A temporary hold for the remaining amount up to your €{displayMax} estimated maximum. This is not an additional charge. Your final price requires your approval.
+            A temporary hold for the remaining amount up to €{displayHold}. This is not an additional charge. Your final price requires your approval.
           </Text>
         </View>
 
-        {/* Card 4: Summary Breakdown Table */}
-        <View style={styles.summaryTableCard}>
-          <View style={styles.summaryTableRow}>
-            <Text style={styles.summaryTableLabel}>Maximum estimated total</Text>
-            <Text style={styles.summaryTableValueDark}>€{formattedMax}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-          <View style={styles.summaryTableRow}>
-            <Text style={styles.summaryTableLabel}>Paid today</Text>
-            <Text style={styles.summaryTableValueDark}>€{formattedCharges}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-          <View style={styles.summaryTableRow}>
-            <Text style={styles.summaryTableLabel}>Remaining amount held</Text>
-            <Text style={styles.summaryTableValueTeal}>up to €{formattedHold}</Text>
+        {/* Card 5: Applicable Call-Out Charge */}
+        <View style={styles.callOutCard}>
+          <View style={styles.callOutHeaderRow}>
+            <View style={styles.callOutIconCircle}>
+              <Ionicons name="call" size={18} color="#1D4ED8" />
+            </View>
+            <View style={styles.callOutHeaderTexts}>
+              <Text style={styles.callOutHeaderTitle}>APPLICABLE CALL-OUT CHARGE</Text>
+              <Text style={styles.callOutAmountText}>{resolvedCategoryName}: €{callOutCharge}</Text>
+              <Text style={styles.callOutSubText}>(includes your €{formattedCharges} booking payment)</Text>
+            </View>
           </View>
         </View>
 
-        {/* Card 5: Cancellation & Refund Terms */}
-        <View style={styles.termsBulletsCard}>
-          <View style={styles.termsHeaderRow}>
-            <Ionicons name="information-circle" size={18} color="#0F766E" />
-            <Text style={styles.termsHeaderTitle}>Cancellation & refund terms</Text>
+        {/* Card 6: How Your Booking Works */}
+        <View style={styles.howItWorksCard}>
+          <View style={styles.howItWorksHeaderRow}>
+            <Ionicons name="information-circle" size={18} color="#1A6B6B" style={{ marginRight: 6 }} />
+            <Text style={styles.howItWorksHeaderTitle}>HOW YOUR BOOKING WORKS</Text>
           </View>
-          <View style={styles.bulletsList}>
-            <View style={styles.bulletItem}>
-              <Ionicons name="checkmark-circle" size={16} color="#0F766E" style={styles.bulletIcon} />
-              <Text style={styles.bulletItemText}>
-                Cancel within the free cancellation window for a refund, subject to the Booking Terms.
+          <View style={styles.howItWorksList}>
+            <View style={styles.howItWorksItem}>
+              <Ionicons name="checkmark-circle" size={16} color="#1A6B6B" style={styles.howItWorksIcon} />
+              <Text style={styles.howItWorksText}>
+                Your booking is confirmed once you pay the secure booking deposit and approve the Pre Authorized Hold
               </Text>
             </View>
-            <View style={styles.bulletItem}>
-              <Ionicons name="checkmark-circle" size={16} color="#0F766E" style={styles.bulletIcon} />
-              <Text style={styles.bulletItemText}>
-                If the final quote changes, you'll approve it before work proceeds.
+            <View style={styles.howItWorksItem}>
+              <Ionicons name="checkmark-circle" size={16} color="#1A6B6B" style={styles.howItWorksIcon} />
+              <Text style={styles.howItWorksText}>
+                You'll receive updates: On My Way, Arrived and Job in Progress.
               </Text>
             </View>
-            <View style={styles.bulletItem}>
-              <Ionicons name="checkmark-circle" size={16} color="#0F766E" style={styles.bulletIcon} />
-              <Text style={styles.bulletItemText}>
-                If the final quote exceeds the existing authorisation, we'll request authorisation for the additional amount.
+            <View style={styles.howItWorksItem}>
+              <Ionicons name="checkmark-circle" size={16} color="#1A6B6B" style={styles.howItWorksIcon} />
+              <Text style={styles.howItWorksText}>
+                The professional will provide a final quotation for your approval before work proceeds.
               </Text>
+            </View>
+            <View style={styles.howItWorksItem}>
+              <Ionicons name="checkmark-circle" size={16} color="#1A6B6B" style={styles.howItWorksIcon} />
+              <Text style={styles.howItWorksText}>
+                Additional work or material cost must be approved by you.
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Card 7: Cancellation & Refund Terms */}
+        <View style={styles.refundTermsCard}>
+          <View style={styles.refundHeaderRow}>
+            <Ionicons name="warning" size={16} color="#D97706" style={{ marginRight: 6 }} />
+            <Text style={styles.refundHeaderTitle}>CANCELLATION & REFUND TERMS</Text>
+          </View>
+          <View style={styles.refundTable}>
+            <View style={styles.refundTableRow}>
+              <Text style={styles.refundTableBullet}>•</Text>
+              <Text style={styles.refundTableCondition}>Before technician is dispatched / If technician cancels:</Text>
+              <Text style={styles.refundTableResult}>100% Refund (€{formattedCharges})</Text>
+            </View>
+            <View style={styles.refundTableRow}>
+              <Text style={styles.refundTableBullet}>•</Text>
+              <Text style={styles.refundTableCondition}>If no professional found:</Text>
+              <Text style={styles.refundTableResult}>100% Refund</Text>
+            </View>
+            <View style={styles.refundTableRow}>
+              <Text style={styles.refundTableBullet}>•</Text>
+              <Text style={styles.refundTableCondition}>After technician is dispatched:</Text>
+              <Text style={styles.refundTableResult}>No refund (0%)</Text>
+            </View>
+            <View style={styles.refundTableRow}>
+              <Text style={styles.refundTableBullet}>•</Text>
+              <Text style={styles.refundTableCondition}>If you decline on site quote:</Text>
+              <Text style={styles.refundTableResult}>€{formattedCharges} applied to call-out</Text>
             </View>
           </View>
         </View>
@@ -528,26 +572,23 @@ export default function BookingTerms() {
             <View style={styles.agreementTextContainer}>
               <Text style={styles.agreementText}>
                 I agree to the Fixaplex{" "}
-                <Text style={styles.agreementLink} onPress={() => setShowTermsModal(true)}>
+                <Text style={styles.agreementLink} onPress={() => openTerms('booking')}>
                   Terms of Service
                 </Text>
                 ,{" "}
-                <Text style={styles.agreementLink} onPress={() => setShowTermsModal(true)}>
+                <Text style={styles.agreementLink} onPress={() => openTerms('booking')}>
                   Booking Terms
-                </Text>{" "}
-                and{" "}
-                <Text style={styles.agreementLink} onPress={() => setShowTermsModal(true)}>
+                </Text>
+                ,{" "}
+                <Text style={styles.agreementLink} onPress={() => openTerms('cancellation')}>
                   Cancellation Policy
                 </Text>
+                , and{" "}
+                <Text style={styles.agreementLink} onPress={() => openTerms('privacy')}>
+                  Privacy Policy
+                </Text>
+                .
               </Text>
-              <TouchableOpacity
-                style={styles.viewTermsRow}
-                activeOpacity={0.7}
-                onPress={() => setShowTermsModal(true)}
-              >
-                <Text style={styles.viewTermsLinkText}>View terms & conditions</Text>
-                <Ionicons name="chevron-forward" size={14} color="#0F766E" />
-              </TouchableOpacity>
             </View>
           </TouchableOpacity>
         </View>
@@ -569,52 +610,118 @@ export default function BookingTerms() {
           {loading ? (
             <ActivityIndicator color="#FFFFFF" size="small" />
           ) : (
-            <View style={styles.secureButtonContent}>
-              <Text style={styles.secureButtonText}>
-                Secure booking · Pay €{formattedMax}
-              </Text>
-              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-            </View>
+            <Text style={styles.secureButtonText}>
+              Confirm Booking & Pay €{formattedCharges}
+            </Text>
           )}
         </TouchableOpacity>
+        <View style={styles.stripeTrustRow}>
+          <Ionicons name="lock-closed" size={13} color="#64748B" style={{ marginRight: 5 }} />
+          <Text style={styles.stripeTrustText}>Secure payment powered by Stripe</Text>
+        </View>
       </View>
 
       {/* Full Terms & Conditions Modal */}
-      <Modal visible={showTermsModal} animationType="slide" transparent>
+      <Modal visible={showTermsModal} animationType="slide" transparent statusBarTranslucent>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                paddingBottom: Math.max(
+                  insets.bottom + 24,
+                  Platform.OS === "android" ? 64 : 32
+                ),
+              },
+            ]}
+          >
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Fixaplex Booking Terms</Text>
+              <Text style={styles.modalTitle}>Fixaplex Terms & Policies</Text>
               <TouchableOpacity onPress={() => setShowTermsModal(false)}>
                 <Ionicons name="close-circle" size={26} color="#6b7280" />
               </TouchableOpacity>
             </View>
 
+            {/* Quick Filter Tabs */}
+            <View style={styles.modalTabsRow}>
+              <TouchableOpacity
+                style={[styles.modalTabChip, termsTab === 'all' && styles.modalTabChipActive]}
+                onPress={() => setTermsTab('all')}
+              >
+                <Text style={[styles.modalTabChipText, termsTab === 'all' && styles.modalTabChipTextActive]}>All</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalTabChip, termsTab === 'booking' && styles.modalTabChipActive]}
+                onPress={() => setTermsTab('booking')}
+              >
+                <Text style={[styles.modalTabChipText, termsTab === 'booking' && styles.modalTabChipTextActive]}>Booking</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalTabChip, termsTab === 'cancellation' && styles.modalTabChipActive]}
+                onPress={() => setTermsTab('cancellation')}
+              >
+                <Text style={[styles.modalTabChipText, termsTab === 'cancellation' && styles.modalTabChipTextActive]}>Cancellation</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalTabChip, termsTab === 'privacy' && styles.modalTabChipActive]}
+                onPress={() => setTermsTab('privacy')}
+              >
+                <Text style={[styles.modalTabChipText, termsTab === 'privacy' && styles.modalTabChipTextActive]}>Privacy & GDPR</Text>
+              </TouchableOpacity>
+            </View>
+
             <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-              <Text style={styles.termsHeading}>1. Booking Deposit</Text>
-              <Text style={styles.termsParagraph}>
-                A €{formattedCharges} booking payment is charged upon securing your booking. This payment secures the allocated time slot and covers initial technician dispatch. The entire €{formattedCharges} amount is credited in full towards your final approved job price.
-              </Text>
+              {(termsTab === 'all' || termsTab === 'booking') && (
+                <>
+                  <Text style={styles.termsHeading}>1. Booking Deposit</Text>
+                  <Text style={styles.termsParagraph}>
+                    A €{formattedCharges} booking payment is charged upon securing your booking. This payment secures the allocated time slot and covers initial technician dispatch. The entire €{formattedCharges} amount is credited in full towards your final approved job price.
+                  </Text>
 
-              <Text style={styles.termsHeading}>2. Temporary Card Authorisation</Text>
-              <Text style={styles.termsParagraph}>
-                A temporary hold for up to €{formattedHold} covers the remaining amount up to your €{displayMax} estimated maximum. This is not an immediate charge. Your final price requires your approval before any work begins.
-              </Text>
+                  <Text style={styles.termsHeading}>2. Temporary Card Authorisation</Text>
+                  <Text style={styles.termsParagraph}>
+                    A temporary hold for up to €{formattedHold} covers the remaining amount. This is not an immediate charge. Your final price requires your approval before any work begins.
+                  </Text>
 
-              <Text style={styles.termsHeading}>3. On-Site Quote & Inspection</Text>
-              <Text style={styles.termsParagraph}>
-                All online estimates are indicative only. When your technician arrives, they inspect the issue and confirm a clear, final quote. You have full discretion to approve or decline the final quote.
-              </Text>
+                  <Text style={styles.termsHeading}>3. On-Site Quote & Inspection</Text>
+                  <Text style={styles.termsParagraph}>
+                    All online estimates are indicative only. When your technician arrives, they inspect the issue and confirm a clear, final quote. You have full discretion to approve or decline the final quote.
+                  </Text>
 
-              <Text style={styles.termsHeading}>4. Cancellation & Refunds</Text>
-              <Text style={styles.termsParagraph}>
-                Cancel within the free cancellation window for a refund, subject to the Fixaplex Booking Terms. If the technician is already dispatched or on-site, call-out compensation applies.
-              </Text>
+                  <Text style={styles.termsHeading}>5. Safety & Standards</Text>
+                  <Text style={styles.termsParagraph}>
+                    All Fixaplex technicians are verified professionals. We maintain rigorous standards and provide dispute resolution for complete peace of mind.
+                  </Text>
+                </>
+              )}
 
-              <Text style={styles.termsHeading}>5. Safety & Standards</Text>
-              <Text style={styles.termsParagraph}>
-                All Fixaplex technicians are verified professionals. We maintain rigorous standards and provide dispute resolution for complete peace of mind.
-              </Text>
+              {(termsTab === 'all' || termsTab === 'cancellation') && (
+                <>
+                  <Text style={styles.termsHeading}>4. Cancellation & Refunds</Text>
+                  <Text style={styles.termsParagraph}>
+                    Cancel within the free cancellation window for a refund, subject to the Fixaplex Booking Terms. If the technician is already dispatched or on-site, call-out compensation applies.
+                  </Text>
+                </>
+              )}
+
+              {(termsTab === 'all' || termsTab === 'privacy') && (
+                <>
+                  <Text style={styles.termsHeading}>6. Privacy Statement & GDPR Compliance</Text>
+                  <Text style={styles.termsParagraph}>
+                    Fixaplex processes your personal data (name, contact details, address, service requests) in full compliance with the General Data Protection Regulation (GDPR) and Irish Data Protection legislation. Your data is used exclusively to facilitate technician dispatch, process payments, and support customer dispute resolution. You have the right to request access, rectification, or deletion of your personal data at any time.
+                  </Text>
+
+                  <Text style={styles.termsHeading}>7. Cookie & Local Storage Notice</Text>
+                  <Text style={styles.termsParagraph}>
+                    We use secure local device storage and essential session tokens exclusively for platform functionality, maintaining active authentication, preserving booking state, and ensuring secure payment processing. We do not store third-party advertising tracking cookies without your consent.
+                  </Text>
+
+                  <Text style={styles.termsHeading}>8. Platform Terms & Jurisdiction</Text>
+                  <Text style={styles.termsParagraph}>
+                    Fixaplex is a technology platform connecting independent qualified service technicians with clients. All platform services and terms are governed by the laws of Ireland.
+                  </Text>
+                </>
+              )}
             </ScrollView>
 
             <TouchableOpacity
@@ -669,10 +776,51 @@ const styles = StyleSheet.create({
     gap: 14,
   },
 
-  // Card 1: Estimated Service Cost
+  // Card 1: Selected Service & Appointment Info
+  serviceInfoCard: {
+    backgroundColor: "#ECFDF5",
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  serviceInfoIconWrapper: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: "#D1FAE5",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 12,
+  },
+  serviceInfoContent: {
+    flex: 1,
+    gap: 3,
+  },
+  serviceInfoTitle: {
+    fontSize: 16,
+    fontFamily: "Lato-Bold",
+    fontWeight: "700",
+    color: "#065F46",
+    marginBottom: 2,
+  },
+  serviceInfoRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  serviceInfoSubText: {
+    fontSize: 13,
+    fontFamily: "Lato",
+    color: "#047857",
+    flex: 1,
+  },
+
+  // Card 2: Estimated Service Cost
   costCard: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
     borderColor: "#E2E8F0",
@@ -688,9 +836,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   costIconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: "#E6F7F5",
     alignItems: "center",
     justifyContent: "center",
@@ -702,32 +850,71 @@ const styles = StyleSheet.create({
   costSectionLabel: {
     fontSize: 11,
     fontFamily: "Lato-Bold",
-    fontWeight: "600",
-    color: "#64748B",
+    fontWeight: "700",
+    color: "#0F766E",
     letterSpacing: 0.5,
     textTransform: "uppercase",
     marginBottom: 2,
   },
   costPriceRange: {
-    fontSize: 24,
+    fontSize: 22,
     fontFamily: "DemoOsbert-Bold",
     fontWeight: "800",
-    color: "#0F766E",
+    color: "#0F172A",
   },
   costExplainer: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontFamily: "Lato",
     color: "#64748B",
-    lineHeight: 18,
+    lineHeight: 17,
   },
 
-  // Card 2: Payment Today
-  paymentTodayCard: {
-    backgroundColor: "#F4FBF9",
-    borderRadius: 16,
+  // Card 3: Payment Summary
+  paymentSummaryCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#CCFBF1",
+    borderColor: "#E2E8F0",
+  },
+  paymentSummaryHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  paymentSummaryTitle: {
+    fontSize: 12,
+    fontFamily: "Lato-Bold",
+    fontWeight: "700",
+    color: "#0F172A",
+    letterSpacing: 0.5,
+  },
+  paymentSummaryRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 2,
+  },
+  paymentSummaryLabel: {
+    fontSize: 13.5,
+    fontFamily: "Lato-Bold",
+    color: "#334155",
+    flex: 1,
+  },
+  paymentSummaryValue: {
+    fontSize: 14.5,
+    fontFamily: "Lato-Bold",
+    color: "#0F172A",
+    marginLeft: 10,
+  },
+
+  // Card 1: Temporary Card Authorisation
+  authHoldCard: {
+    backgroundColor: "#E8F5F5",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: "#5DD9D9",
   },
   cardTopRow: {
     flexDirection: "row",
@@ -735,148 +922,172 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   cardIconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "#D1F5EE",
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 12,
-  },
-  paymentTodayTitleRow: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  cardMainTitle: {
-    fontSize: 15.5,
-    fontFamily: "Lato-Bold",
-    fontWeight: "700",
-    color: "#0F172A",
-  },
-  chargedNowBadge: {
-    backgroundColor: "#CCFBF1",
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 10,
-    marginLeft: 8,
-  },
-  chargedNowBadgeText: {
-    fontSize: 11,
-    fontFamily: "Lato-Bold",
-    fontWeight: "700",
-    color: "#0F766E",
-  },
-  paymentTodayAmount: {
-    fontSize: 21,
-    fontFamily: "DemoOsbert-Bold",
-    fontWeight: "800",
-    color: "#0F172A",
-  },
-  cardSubText: {
-    fontSize: 12.5,
-    fontFamily: "Lato",
-    color: "#64748B",
-    lineHeight: 18,
-  },
-
-  // Card 3: Temporary Card Authorisation
-  authHoldCard: {
-    backgroundColor: "#F4FBF9",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#CCFBF1",
+    marginRight: 10,
   },
   cardMainTitleAuth: {
-    fontSize: 15,
+    fontSize: 12,
     fontFamily: "Lato-Bold",
     fontWeight: "700",
-    color: "#0F172A",
+    color: "#1A6B6B",
     flex: 1,
+    letterSpacing: 0.5,
     paddingRight: 6,
   },
   authHoldAmount: {
     fontSize: 15.5,
     fontFamily: "DemoOsbert-Bold",
     fontWeight: "800",
-    color: "#0F766E",
+    color: "#1A6B6B",
+  },
+  cardSubText: {
+    fontSize: 12,
+    fontFamily: "Lato",
+    color: "#667085",
+    lineHeight: 17,
   },
 
-  // Card 4: Summary Breakdown Table
-  summaryTableCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
+  // Card 2: Applicable Call-Out Charge
+  callOutCard: {
+    backgroundColor: "#F2F4F7",
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
+    borderColor: "#D0D5DD",
   },
-  summaryTableRow: {
+  callOutHeaderRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  callOutIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#E8F5F5",
     alignItems: "center",
-    paddingVertical: 2,
+    justifyContent: "center",
+    marginRight: 12,
+    marginTop: 2,
   },
-  summaryTableLabel: {
-    fontSize: 14,
+  callOutHeaderTexts: {
+    flex: 1,
+  },
+  callOutHeaderTitle: {
+    fontSize: 11,
+    fontFamily: "Lato-Bold",
+    fontWeight: "700",
+    color: "#667085",
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  callOutAmountText: {
+    fontSize: 15.5,
+    fontFamily: "DemoOsbert-Bold",
+    fontWeight: "800",
+    color: "#101828",
+    marginBottom: 2,
+  },
+  callOutSubText: {
+    fontSize: 12,
     fontFamily: "Lato",
-    color: "#64748B",
+    color: "#667085",
   },
-  summaryTableValueDark: {
-    fontSize: 15,
+
+  // Card 3: How Your Booking Works
+  howItWorksCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#D0D5DD",
+  },
+  howItWorksHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  howItWorksHeaderTitle: {
+    fontSize: 12,
     fontFamily: "Lato-Bold",
     fontWeight: "700",
-    color: "#0F172A",
+    color: "#101828",
+    letterSpacing: 0.5,
   },
-  summaryTableValueTeal: {
-    fontSize: 15,
+  howItWorksList: {
+    gap: 10,
+  },
+  howItWorksItem: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  howItWorksIcon: {
+    marginRight: 8,
+    marginTop: 2,
+  },
+  howItWorksText: {
+    fontSize: 12.5,
+    fontFamily: "Lato",
+    color: "#101828",
+    lineHeight: 18,
+    flex: 1,
+  },
+
+  // Card 4: Cancellation & Refund Terms
+  refundTermsCard: {
+    backgroundColor: "#FFFBEB",
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  refundHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  refundHeaderTitle: {
+    fontSize: 12,
     fontFamily: "Lato-Bold",
     fontWeight: "700",
-    color: "#0F766E",
+    color: "#D97706",
+    letterSpacing: 0.5,
   },
+  refundTable: {
+    gap: 8,
+  },
+  refundTableRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+  },
+  refundTableBullet: {
+    fontSize: 13,
+    color: "#D97706",
+    marginRight: 4,
+  },
+  refundTableCondition: {
+    fontSize: 12,
+    fontFamily: "Lato",
+    color: "#667085",
+    lineHeight: 16,
+    flex: 1,
+  },
+  refundTableResult: {
+    fontSize: 12,
+    fontFamily: "Lato-Bold",
+    color: "#D97706",
+    marginLeft: 6,
+    textAlign: "right",
+  },
+
   tableDivider: {
     height: 1,
     backgroundColor: "#F1F5F9",
     marginVertical: 10,
-  },
-
-  // Card 5: Cancellation & Refund Terms
-  termsBulletsCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-  },
-  termsHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 10,
-  },
-  termsHeaderTitle: {
-    fontSize: 14.5,
-    fontFamily: "Lato-Bold",
-    fontWeight: "700",
-    color: "#0F172A",
-    marginLeft: 6,
-  },
-  bulletsList: {
-    gap: 10,
-  },
-  bulletItem: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-  },
-  bulletIcon: {
-    marginRight: 8,
-    marginTop: 2,
-  },
-  bulletItemText: {
-    fontSize: 12.5,
-    fontFamily: "Lato",
-    color: "#475569",
-    lineHeight: 18,
-    flex: 1,
   },
 
   // Checkbox Section
@@ -894,15 +1105,15 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 4,
     borderWidth: 1.5,
-    borderColor: "#94A3B8",
+    borderColor: "#D0D5DD",
     alignItems: "center",
     justifyContent: "center",
     marginTop: 2,
     backgroundColor: "transparent",
   },
   checkboxSquareActive: {
-    backgroundColor: "#0F766E",
-    borderColor: "#0F766E",
+    backgroundColor: "#1A6B6B",
+    borderColor: "#1A6B6B",
   },
   agreementTextContainer: {
     flex: 1,
@@ -910,11 +1121,11 @@ const styles = StyleSheet.create({
   agreementText: {
     fontSize: 12.5,
     fontFamily: "Lato",
-    color: "#475569",
+    color: "#667085",
     lineHeight: 18,
   },
   agreementLink: {
-    color: "#0F766E",
+    color: "#1A6B6B",
     textDecorationLine: "underline",
     fontFamily: "Lato-Bold",
   },
@@ -927,7 +1138,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontFamily: "Lato-Bold",
     fontWeight: "600",
-    color: "#0F766E",
+    color: "#1A6B6B",
     marginRight: 2,
   },
 
@@ -936,29 +1147,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
+    borderTopColor: "#F2F4F7",
     backgroundColor: "#FFFFFF",
+    alignItems: "center",
   },
   secureButton: {
-    backgroundColor: "#0F766E",
-    height: 54,
-    borderRadius: 27,
+    backgroundColor: "#1A6B6B",
+    height: 52,
+    borderRadius: 26,
+    width: "100%",
     alignItems: "center",
     justifyContent: "center",
+    marginBottom: 8,
   },
   secureButtonDisabled: {
-    backgroundColor: "#94A3B8",
-  },
-  secureButtonContent: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+    backgroundColor: "#D0D5DD",
   },
   secureButtonText: {
     fontSize: 16,
     fontFamily: "Lato-Bold",
     fontWeight: "700",
     color: "#FFFFFF",
+  },
+  stripeTrustRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stripeTrustText: {
+    fontSize: 11.5,
+    fontFamily: "Lato",
+    color: "#98A2B3",
   },
 
   // Modal
@@ -972,7 +1191,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
-    maxHeight: "80%",
+    maxHeight: "85%",
   },
   modalHeader: {
     flexDirection: "row",
@@ -983,7 +1202,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontFamily: "DemoOsbert-Bold",
-    color: "#0F172A",
+    color: "#101828",
     fontWeight: "bold",
   },
   modalScroll: {
@@ -992,25 +1211,50 @@ const styles = StyleSheet.create({
   termsHeading: {
     fontSize: 14,
     fontFamily: "Lato-Bold",
-    color: "#0F172A",
+    color: "#101828",
     marginTop: 12,
     marginBottom: 4,
   },
   termsParagraph: {
     fontSize: 13,
     fontFamily: "Lato",
-    color: "#475569",
+    color: "#667085",
     lineHeight: 18,
   },
   modalCloseButton: {
-    backgroundColor: "#0F766E",
+    backgroundColor: "#1A6B6B",
     paddingVertical: 14,
     borderRadius: 24,
     alignItems: "center",
+    marginBottom: Platform.OS === "android" ? 10 : 0,
   },
   modalCloseButtonText: {
     color: "#FFFFFF",
     fontFamily: "Lato-Bold",
     fontSize: 15,
+  },
+  modalTabsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 14,
+    flexWrap: "wrap",
+  },
+  modalTabChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: "#F2F4F7",
+  },
+  modalTabChipActive: {
+    backgroundColor: "#E8F5F5",
+  },
+  modalTabChipText: {
+    fontSize: 12,
+    fontFamily: "Lato",
+    color: "#667085",
+  },
+  modalTabChipTextActive: {
+    fontFamily: "Lato-Bold",
+    color: "#1A6B6B",
   },
 });
