@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import axios from "axios";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -22,6 +22,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BASE_URL, IMAGE_BASE_URL } from "../../config/api";
 import { CATEGORY_CODE_TO_ID, getServicePriceRange } from "../../utils/serviceCatalog";
 import BrandHeader from "../../components/BrandHeader";
+import {
+  hasHoldApprovedNotification,
+  isBookingHoldAuthorized,
+  isBookingHoldExplicitlyPending,
+} from "../../utils/paymentStatus";
 
 export default function TechJobDetails() {
   const router = useRouter();
@@ -49,8 +54,11 @@ export default function TechJobDetails() {
   const [withdrawReason, setWithdrawReason] = useState("");
   const [selectedQuoteIdForWithdraw, setSelectedQuoteIdForWithdraw] = useState<number | string | null>(null);
   const [declinedNotifRecord, setDeclinedNotifRecord] = useState<any | null>(null);
+  const [holdApprovedFromNotif, setHoldApprovedFromNotif] = useState(false);
+  const prevHoldAuthorizedRef = useRef<boolean | null>(null);
+  const hasAlertedHoldSuccessRef = useRef(false);
 
-  const fetchJobDetails = async () => {
+  const fetchJobDetails = async (silent = false) => {
     try {
       const token = await SecureStore.getItemAsync('userToken');
       if (!token) return;
@@ -117,13 +125,16 @@ export default function TechJobDetails() {
         setDetails(res.data);
         console.log("tech job get_booking_details response:", res.data);
 
-        // Check for declined additional quote notifications (Issue 4)
+        // Check notifications for declined additional quotes and customer pre-authorisation approval
         try {
           const notifRes = await axios.post(`${BASE_URL}/technicians/notifications/get_notifications.php`, {}, {
             headers: { Authorization: `Bearer ${token}` }
           });
           if (notifRes.data?.success && Array.isArray(notifRes.data.notifications)) {
             const bCode = res.data.booking?.booking_code;
+            if (hasHoldApprovedNotification(notifRes.data.notifications, resolvedBookingId, bCode)) {
+              setHoldApprovedFromNotif(true);
+            }
             const matchNotif = notifRes.data.notifications.find((n: any) => {
               const combined = `${n.title || ''} ${n.message || ''}`.toLowerCase();
               const isMatch =
@@ -218,11 +229,15 @@ export default function TechJobDetails() {
           }
         }
       } else {
-        Alert.alert("Error", res.data?.msg || "Could not fetch job details");
+        if (!silent) {
+          Alert.alert("Error", res.data?.msg || "Could not fetch job details");
+        }
       }
     } catch (err) {
       console.error("Failed to fetch tech job details:", err);
-      Alert.alert("Error", "A network error occurred.");
+      if (!silent) {
+        Alert.alert("Error", "A network error occurred.");
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -234,6 +249,17 @@ export default function TechJobDetails() {
       fetchJobDetails();
     }
   }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!id) return;
+      fetchJobDetails(true);
+      const pollInterval = setInterval(() => {
+        fetchJobDetails(true);
+      }, 5000);
+      return () => clearInterval(pollInterval);
+    }, [id])
+  );
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -330,7 +356,14 @@ export default function TechJobDetails() {
       });
 
       if (res.data?.success) {
-        Alert.alert("Success", res.data?.msg || "Status updated!");
+        if (newStatus === 6) {
+          Alert.alert(
+            "Arrived On-Site",
+            "You have been marked as Arrived. The customer has been notified to approve the temporary card pre-authorisation hold."
+          );
+        } else {
+          Alert.alert("Success", res.data?.msg || "Status updated!");
+        }
         fetchJobDetails();
       } else {
         Alert.alert("Status Update", res.data?.msg || "Failed to update status.");
@@ -453,6 +486,32 @@ export default function TechJobDetails() {
       }
     });
   };
+
+  const detailBooking = details?.booking;
+  const isHoldAuthorized =
+    isBookingHoldAuthorized(detailBooking, details) || holdApprovedFromNotif;
+  const isHoldExplicitlyPending =
+    !isHoldAuthorized && isBookingHoldExplicitlyPending(detailBooking, details);
+
+  useEffect(() => {
+    const statusNum = Number(detailBooking?.status);
+    if (statusNum === 6 || statusNum === 7) {
+      if (
+        prevHoldAuthorizedRef.current === false &&
+        isHoldAuthorized &&
+        !hasAlertedHoldSuccessRef.current
+      ) {
+        hasAlertedHoldSuccessRef.current = true;
+        Alert.alert(
+          "Pre-Authorisation Successful",
+          "The customer has approved the temporary card pre-authorisation hold. You can now proceed with submitting your final quote and moving the job to In Progress."
+        );
+      }
+      prevHoldAuthorizedRef.current = isHoldAuthorized;
+    } else {
+      prevHoldAuthorizedRef.current = isHoldAuthorized;
+    }
+  }, [isHoldAuthorized, detailBooking?.status]);
 
   if (loading && !refreshing) {
     return (
@@ -645,7 +704,7 @@ export default function TechJobDetails() {
           <Ionicons name="chevron-back" size={24} color="#1f2937" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Job Details</Text>
-        <TouchableOpacity style={styles.backButton} onPress={fetchJobDetails}>
+        <TouchableOpacity style={styles.backButton} onPress={() => fetchJobDetails(false)}>
           <Ionicons name="refresh" size={20} color="#1A6B6B" />
         </TouchableOpacity>
       </View>
@@ -750,15 +809,35 @@ export default function TechJobDetails() {
         )}
 
         {Number(booking.status) === 6 && (
-          <View style={[styles.noticeBox, { backgroundColor: "#F0FDF4", borderColor: "#BBF7D0" }]}>
-            <View style={styles.noticeHeaderRow}>
-              <Ionicons name="checkmark-circle-outline" size={20} color="#15803D" />
-              <Text style={[styles.noticeTitle, { color: "#166534" }]}>Arrived at Location</Text>
+          isHoldAuthorized ? (
+            <View style={[styles.noticeBox, { backgroundColor: "#F0FDF4", borderColor: "#86EFAC" }]}>
+              <View style={styles.noticeHeaderRow}>
+                <Ionicons name="shield-checkmark" size={22} color="#15803D" />
+                <Text style={[styles.noticeTitle, { color: "#166534" }]}>Pre-Authorisation Successful</Text>
+              </View>
+              <Text style={[styles.noticeText, { color: "#14532D" }]}>
+                The customer's temporary card pre-authorisation hold has been approved! You can now submit your final quote and proceed to Work In Progress.
+              </Text>
             </View>
-            <Text style={[styles.noticeText, { color: "#14532D" }]}>
-              Please assess the job requirements and submit your final price quote to the client.
-            </Text>
-          </View>
+          ) : (
+            <View style={styles.noticeBox}>
+              <View style={styles.noticeHeaderRow}>
+                <Ionicons name="time-outline" size={20} color="#D97706" />
+                <Text style={styles.noticeTitle}>Arrived · Awaiting Customer Pre-Authorisation</Text>
+              </View>
+              <Text style={styles.noticeText}>
+                You have arrived on-site. The customer has been notified to approve the temporary card pre-authorisation hold. This page will update automatically once approved.
+              </Text>
+              <TouchableOpacity
+                style={styles.checkHoldBtn}
+                onPress={() => fetchJobDetails(false)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="refresh" size={14} color="#92400E" style={{ marginRight: 6 }} />
+                <Text style={styles.checkHoldBtnText}>Check Status</Text>
+              </TouchableOpacity>
+            </View>
+          )
         )}
 
         {Number(booking.status) === 7 && (
@@ -767,8 +846,16 @@ export default function TechJobDetails() {
               <Ionicons name="time-outline" size={22} color="#b45309" />
               <Text style={styles.quoteStatusTitle}>Price Review Phase</Text>
             </View>
+            {isHoldAuthorized && (
+              <View style={styles.holdApprovedPill}>
+                <Ionicons name="shield-checkmark" size={14} color="#15803D" style={{ marginRight: 5 }} />
+                <Text style={styles.holdApprovedPillText}>Pre-Authorisation Successful</Text>
+              </View>
+            )}
             <Text style={styles.quoteStatusText}>
-              Your final quote has been submitted. Waiting for the client to review and authorize the balance hold.
+              {isHoldAuthorized
+                ? "Your final quote has been submitted. Customer's card pre-authorisation hold is approved — waiting for final quote acceptance to start Work In Progress."
+                : "Your final quote has been submitted. Waiting for the client to review and authorize the balance hold."}
             </Text>
           </View>
         )}
@@ -997,14 +1084,49 @@ export default function TechJobDetails() {
 
       {Number(booking.status) === 6 && (
         <View style={bottomBarStyle}>
-          <TouchableOpacity
-            style={[styles.actionBtn, styles.progressBtn, { flexDirection: "row" }]}
-            onPress={handleGoToAdjustPrice}
-            disabled={actionLoading}
-          >
-            <Ionicons name="pricetag-outline" size={18} color="#fff" style={{ marginRight: 6 }} />
-            <Text style={styles.progressBtnText}>Submit Final Price</Text>
-          </TouchableOpacity>
+          {isHoldAuthorized ? (
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.progressBtn, { flexDirection: "row" }]}
+              onPress={handleGoToAdjustPrice}
+              disabled={actionLoading}
+            >
+              <Ionicons name="pricetag-outline" size={18} color="#fff" style={{ marginRight: 6 }} />
+              <Text style={styles.progressBtnText}>Submit Final Price</Text>
+            </TouchableOpacity>
+          ) : isHoldExplicitlyPending ? (
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.awaitingHoldBtn]}
+              onPress={() => {
+                fetchJobDetails(false);
+                Alert.alert(
+                  "Pre-Authorisation Pending",
+                  "Waiting for the customer to approve the temporary card hold before proceeding."
+                );
+              }}
+              disabled={actionLoading}
+            >
+              <Ionicons name="time-outline" size={18} color="#92400E" style={{ marginRight: 6 }} />
+              <Text style={styles.awaitingHoldBtnText}>Awaiting Customer Pre-Authorisation...</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.actionBtn, styles.progressBtn, { flexDirection: "row" }]}
+              onPress={() => {
+                Alert.alert(
+                  "Customer Pre-Authorisation",
+                  "Has the customer completed card pre-authorisation?",
+                  [
+                    { text: "Check Status", style: "cancel", onPress: () => fetchJobDetails(false) },
+                    { text: "Proceed to Quote", onPress: handleGoToAdjustPrice },
+                  ]
+                );
+              }}
+              disabled={actionLoading}
+            >
+              <Ionicons name="pricetag-outline" size={18} color="#fff" style={{ marginRight: 6 }} />
+              <Text style={styles.progressBtnText}>Submit Final Price</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -1633,5 +1755,53 @@ const styles = StyleSheet.create({
     color: '#991B1B',
     lineHeight: 18,
     marginTop: 4,
+  },
+  checkHoldBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#F59E0B',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  checkHoldBtnText: {
+    fontSize: 13,
+    fontFamily: 'Lato-Bold',
+    color: '#92400E',
+  },
+  holdApprovedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: '#DCFCE7',
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  holdApprovedPillText: {
+    fontSize: 12.5,
+    fontFamily: 'Lato-Bold',
+    color: '#15803D',
+  },
+  awaitingHoldBtn: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  awaitingHoldBtnText: {
+    color: '#92400E',
+    fontFamily: 'Lato-Bold',
+    fontSize: 14,
   },
 });

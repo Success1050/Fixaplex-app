@@ -192,16 +192,19 @@ export default function BookingTerms() {
       createdAt: new Date().toISOString(),
     });
 
-    // Step 1 Deposit successfully paid - proceed to Step 2: Card Hold Authorisation
+    // Step 1 Deposit successfully paid - proceed to Booking Confirmation (Pre-auth happens on-site when technician arrives)
+    const customerEmail = userData?.email || guestEmail || "";
     router.replace({
-      pathname: "/booking/hold" as any,
+      pathname: "/booking/confirmation" as any,
       params: {
         booking_id: String(bookingId || activeBookingId || ""),
         booking_code: String(bookingCode || ""),
         service_name: String(categoryName || "Service Request"),
-        deposit_amount: String(depositAmount),
-        hold_amount: String(formattedHold),
-        max_price: String(formattedMax),
+        step_1_payment: String(depositAmount),
+        step_2_authorisation: String(formattedHold),
+        booking_date: String(bookingData?.booking_date || getTimingFormatted() || ""),
+        customer_email: String(customerEmail),
+        mode: "deposit_only",
       },
     });
   };
@@ -477,7 +480,7 @@ export default function BookingTerms() {
             <Text style={styles.authHoldAmount}>Up to €{formattedHold}</Text>
           </View>
           <Text style={styles.cardSubText}>
-            A temporary hold for the remaining amount up to €{displayHold}. This is not an additional charge. Your final price requires your approval.
+            A temporary hold for the remaining amount up to €{displayHold} will be requested when your professional arrives on-site. This is not an additional charge. Your final price requires your approval.
           </Text>
         </View>
 
@@ -505,7 +508,7 @@ export default function BookingTerms() {
             <View style={styles.howItWorksItem}>
               <Ionicons name="checkmark-circle" size={16} color="#1A6B6B" style={styles.howItWorksIcon} />
               <Text style={styles.howItWorksText}>
-                Your booking is confirmed once you pay the secure booking deposit and approve the Pre Authorized Hold
+                Your booking is confirmed once you pay the secure booking deposit. Pre-authorisation hold will be requested when the professional arrives on-site.
               </Text>
             </View>
             <View style={styles.howItWorksItem}>

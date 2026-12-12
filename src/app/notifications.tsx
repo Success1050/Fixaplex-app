@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { View, Text, StyleSheet, SafeAreaView, Platform, ScrollView, TouchableOpacity, ActivityIndicator, Alert, RefreshControl } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import axios from "axios";
 import { BASE_URL } from "../config/api";
@@ -51,6 +51,13 @@ export default function ClientNotifications() {
     fetchNotifications();
     fetchBookings();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchNotifications();
+      fetchBookings();
+    }, [])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);

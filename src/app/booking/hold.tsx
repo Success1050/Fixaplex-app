@@ -16,10 +16,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, FontAwesome5 } from "@expo/vector-icons";
 import axios from "axios";
 import * as SecureStore from "expo-secure-store";
+import { initStripe, useStripe } from "@stripe/stripe-react-native";
 import { BASE_URL } from "../../config/api";
 import { useBookingStore } from "../../store/useBookingStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import BrandHeader from "../../components/BrandHeader";
+import { FIXAPLEX_SERVICE_CATALOG } from "../../utils/serviceCatalog";
+import { isBookingHoldAuthorized } from "../../utils/paymentStatus";
 
 interface StoredCard {
   payment_method_id?: string;
@@ -34,6 +37,9 @@ export default function BookingHold() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
+  const { initPaymentSheet, presentPaymentSheet } = useStripe();
+
+  const fromOnSite = params.fromOnSite !== "false";
 
   const storeServiceId = useBookingStore((state) => state.serviceId);
   const storeCategoryName = useBookingStore((state) => state.categoryName);
@@ -56,20 +62,22 @@ export default function BookingHold() {
   const initialServiceName =
     (params.service_name as string) || storeCategoryName || "Service Request";
 
-  // Financial calculations
+  // Financial calculations (do not rely solely on store fallbacks when opened on-site)
   const rawMax =
-    (params.max_price as string) || storeMaxPrice || "220.00";
+    (params.max_price as string) || storeMaxPrice || "";
   const rawCharges =
-    (params.deposit_amount as string) || storeCharges || "25.00";
+    (params.deposit_amount as string) || storeCharges || "";
   const rawHold = params.hold_amount as string;
 
-  const maxNum = parseFloat(String(rawMax).replace(/[^0-9.]/g, "")) || 220;
-  const depositNum = parseFloat(String(rawCharges).replace(/[^0-9.]/g, "")) || 25;
-  const calculatedHold = Math.max(0, maxNum - depositNum);
+  const parsedParamMax = rawMax ? parseFloat(String(rawMax).replace(/[^0-9.]/g, "")) : NaN;
+  const parsedParamDeposit = rawCharges ? parseFloat(String(rawCharges).replace(/[^0-9.]/g, "")) : NaN;
+  const parsedParamHold = rawHold ? parseFloat(String(rawHold).replace(/[^0-9.]/g, "")) : NaN;
 
-  const initialHoldAmount = rawHold
-    ? parseFloat(String(rawHold).replace(/[^0-9.]/g, "")) || calculatedHold
-    : calculatedHold;
+  const depositNum = !isNaN(parsedParamDeposit) ? parsedParamDeposit : 0;
+  const maxNum = !isNaN(parsedParamMax) ? parsedParamMax : 0;
+  const calculatedHold = maxNum > 0 ? Math.max(0, maxNum - depositNum) : 0;
+
+  const initialHoldAmount = !isNaN(parsedParamHold) ? parsedParamHold : calculatedHold;
 
   // Local state
   const [holdAmount, setHoldAmount] = useState<number>(initialHoldAmount);
@@ -91,16 +99,29 @@ export default function BookingHold() {
 
   // Handle hardware / back press
   const handleExitPrompt = useCallback(() => {
+    const exitToScreen = () => {
+      if (router.canGoBack()) {
+        router.back();
+      } else if (resolvedBookingId) {
+        router.replace({
+          pathname: "/user-job/[id]" as any,
+          params: { id: String(resolvedBookingId) },
+        });
+      } else {
+        router.replace("/(tabs)/jobs" as any);
+      }
+    };
+
     Alert.alert(
       "Hold Authorisation Required",
-      "Your booking deposit of €" +
-        formattedDeposit +
-        " was received, but the temporary card hold has not been authorised yet.\n\nA card hold is required to secure your booking and technician dispatch.",
+      fromOnSite
+        ? `Your technician has arrived on-site. A temporary card pre-authorisation hold of €${formattedHold} is required before work can begin.`
+        : `Your booking deposit of €${formattedDeposit} was received, but the temporary card hold has not been authorised yet.\n\nA card hold is required before work can proceed.`,
       [
         {
           text: "Exit Anyway",
           style: "destructive",
-          onPress: () => router.replace("/(tabs)/jobs" as any),
+          onPress: exitToScreen,
         },
         {
           text: "Stay & Authorise",
@@ -109,7 +130,7 @@ export default function BookingHold() {
       ]
     );
     return true;
-  }, [formattedDeposit, router]);
+  }, [formattedDeposit, formattedHold, fromOnSite, resolvedBookingId, router]);
 
   useEffect(() => {
     const backHandler = BackHandler.addEventListener(
@@ -119,7 +140,7 @@ export default function BookingHold() {
     return () => backHandler.remove();
   }, [handleExitPrompt]);
 
-  // Load preview data from authorize_hold.php
+  // Load preview data from authorize_hold.php with get_booking_details fallback
   const fetchHoldPreview = useCallback(async () => {
     if (!resolvedBookingId) {
       setPreviewLoading(false);
@@ -138,58 +159,158 @@ export default function BookingHold() {
       formData.append("booking_id", String(resolvedBookingId));
       formData.append("action", "preview");
 
-      const res = await axios.post(
-        `${BASE_URL}/clients/jobs/authorize_hold.php`,
-        formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      );
-
-      console.log("[authorize_hold] preview response:", res.data);
-
-      if (res.data && res.data.success) {
-        if (res.data.stored_card) {
-          setStoredCard(res.data.stored_card);
-        }
-
-        // Parse hold amount if provided by server
-        if (res.data.hold_amount !== undefined) {
-          const num = parseFloat(String(res.data.hold_amount));
-          if (!isNaN(num)) setHoldAmount(num);
-        } else if (res.data.verification?.step_2_authorisation !== undefined) {
-          const num = parseFloat(String(res.data.verification.step_2_authorisation));
-          if (!isNaN(num)) setHoldAmount(num);
-        }
-
-        // Parse deposit amount if provided by server
-        if (res.data.deposit_amount !== undefined) {
-          const num = parseFloat(String(res.data.deposit_amount));
-          if (!isNaN(num)) setDepositAmount(num);
-        } else if (res.data.verification?.step_1_payment !== undefined) {
-          const num = parseFloat(String(res.data.verification.step_1_payment));
-          if (!isNaN(num)) setDepositAmount(num);
-        }
-
-        // Parse booking data
-        if (res.data.bookingData) {
-          if (res.data.bookingData.booking_code) {
-            setBookingCode(res.data.bookingData.booking_code);
+      let previewResData: any = null;
+      try {
+        const res = await axios.post(
+          `${BASE_URL}/clients/jobs/authorize_hold.php`,
+          formData,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "multipart/form-data",
+            },
           }
-          if (res.data.bookingData.service_name) {
-            setServiceName(res.data.bookingData.service_name);
+        );
+        previewResData = res.data;
+        console.log("[authorize_hold] preview response:", previewResData);
+      } catch (previewErr: any) {
+        console.warn("[authorize_hold] preview request failed:", previewErr?.message || previewErr);
+      }
+
+      if (previewResData && previewResData.success) {
+        // Check if hold is already authorised on server so user isn't double-prompted
+        if (isBookingHoldAuthorized(previewResData.bookingData, previewResData)) {
+          await SecureStore.setItemAsync(`hold_authorized_${resolvedBookingId}`, "true").catch(() => {});
+          router.replace({
+            pathname: "/user-job/[id]" as any,
+            params: { id: String(resolvedBookingId), holdAuthorized: "true" },
+          });
+          return;
+        }
+
+        if (previewResData.stored_card) {
+          setStoredCard(previewResData.stored_card);
+        }
+
+        let resolvedHold: number | null = null;
+        if (previewResData.hold_amount !== undefined) {
+          const num = parseFloat(String(previewResData.hold_amount));
+          if (!isNaN(num)) {
+            resolvedHold = num;
+            setHoldAmount(num);
+          }
+        } else if (previewResData.verification?.step_2_authorisation !== undefined) {
+          const num = parseFloat(String(previewResData.verification.step_2_authorisation));
+          if (!isNaN(num)) {
+            resolvedHold = num;
+            setHoldAmount(num);
+          }
+        }
+
+        let resolvedDeposit: number | null = null;
+        if (previewResData.deposit_amount !== undefined) {
+          const num = parseFloat(String(previewResData.deposit_amount));
+          if (!isNaN(num)) {
+            resolvedDeposit = num;
+            setDepositAmount(num);
+          }
+        } else if (previewResData.verification?.step_1_payment !== undefined) {
+          const num = parseFloat(String(previewResData.verification.step_1_payment));
+          if (!isNaN(num)) {
+            resolvedDeposit = num;
+            setDepositAmount(num);
+          }
+        }
+
+        const serverMaxRaw =
+          previewResData.max_price ??
+          previewResData.bookingData?.max_price ??
+          previewResData.bookingData?.service_max_price;
+        const parsedServerMax = serverMaxRaw !== undefined ? parseFloat(String(serverMaxRaw)) : NaN;
+        if (!isNaN(parsedServerMax) && parsedServerMax > 0) {
+          setMaxPrice(parsedServerMax);
+        } else if (resolvedDeposit !== null && resolvedHold !== null) {
+          setMaxPrice(resolvedDeposit + resolvedHold);
+        }
+
+        if (previewResData.bookingData) {
+          if (previewResData.bookingData.booking_code) {
+            setBookingCode(previewResData.bookingData.booking_code);
+          }
+          if (previewResData.bookingData.service_name) {
+            setServiceName(previewResData.bookingData.service_name);
           }
         }
       }
-    } catch (err: any) {
-      console.warn("[authorize_hold] preview request failed:", err?.message || err);
+
+      // Fallback to get_booking_details.php if preview failed or omitted amounts/service name
+      const needsFallback =
+        !previewResData?.success ||
+        (previewResData.hold_amount === undefined &&
+          previewResData.verification?.step_2_authorisation === undefined) ||
+        (previewResData.deposit_amount === undefined &&
+          previewResData.verification?.step_1_payment === undefined) ||
+        !previewResData.bookingData?.service_name;
+
+      if (needsFallback) {
+        try {
+          const detailsForm = new FormData();
+          detailsForm.append("booking_id", String(resolvedBookingId));
+          const detailsRes = await axios.post(
+            `${BASE_URL}/clients/jobs/get_booking_details.php`,
+            detailsForm,
+            {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "multipart/form-data",
+              },
+            }
+          );
+
+          const b = detailsRes.data?.booking;
+          if (b) {
+            if (isBookingHoldAuthorized(b, detailsRes.data)) {
+              await SecureStore.setItemAsync(`hold_authorized_${resolvedBookingId}`, "true").catch(() => {});
+              router.replace({
+                pathname: "/user-job/[id]" as any,
+                params: { id: String(resolvedBookingId), holdAuthorized: "true" },
+              });
+              return;
+            }
+
+            if (b.booking_code && !previewResData?.bookingData?.booking_code) {
+              setBookingCode(b.booking_code);
+            }
+            if ((b.service_name || b.title) && !previewResData?.bookingData?.service_name) {
+              setServiceName(b.service_name || b.title);
+            }
+
+            const catalogItem = b.service_id ? FIXAPLEX_SERVICE_CATALOG[String(b.service_id)] : null;
+            const depRaw = b.deposit_amount ?? b.booking_deposit ?? b.deposit_fee ?? b.charges;
+            const maxRaw = b.service_max_price ?? b.max_price ?? catalogItem?.max_price;
+
+            const depVal = depRaw !== undefined ? parseFloat(String(depRaw).replace(/[^0-9.]/g, "")) : NaN;
+            const maxVal = maxRaw !== undefined ? parseFloat(String(maxRaw).replace(/[^0-9.]/g, "")) : NaN;
+
+            if (!isNaN(depVal) && previewResData?.deposit_amount === undefined && previewResData?.verification?.step_1_payment === undefined) {
+              setDepositAmount(depVal);
+            }
+            if (!isNaN(maxVal) && maxVal > 0) {
+              setMaxPrice(maxVal);
+              const finalDep = !isNaN(depVal) ? depVal : depositNum;
+              if (previewResData?.hold_amount === undefined && previewResData?.verification?.step_2_authorisation === undefined) {
+                setHoldAmount(Math.max(0, maxVal - finalDep));
+              }
+            }
+          }
+        } catch (fallbackErr: any) {
+          console.warn("[authorize_hold] get_booking_details fallback failed:", fallbackErr?.message || fallbackErr);
+        }
+      }
     } finally {
       setPreviewLoading(false);
     }
-  }, [resolvedBookingId]);
+  }, [depositNum, resolvedBookingId, router]);
 
   useEffect(() => {
     fetchHoldPreview();
@@ -214,6 +335,7 @@ export default function BookingHold() {
       const formData = new FormData();
       formData.append("booking_id", String(resolvedBookingId));
       formData.append("action", "authorize");
+      formData.append("stripe_version", "2020-08-27");
       if (customerEmail) {
         formData.append("email", customerEmail);
         formData.append("user_email", customerEmail);
@@ -231,6 +353,54 @@ export default function BookingHold() {
       );
 
       console.log("[authorize_hold] authorize response:", res.data);
+
+      // Handle 3DS / SCA Payment Sheet confirmation if Stripe requires action
+      const payment = res.data?.payment;
+      const clientSecret =
+        payment?.payment_intent_client_secret ||
+        payment?.client_secret ||
+        res.data?.client_secret;
+
+      if ((payment?.required || res.data?.requires_action) && clientSecret) {
+        const publishableKey = payment?.publishable_key || payment?.publishableKey;
+        if (publishableKey) {
+          await initStripe({
+            publishableKey,
+            merchantIdentifier: "merchant.com.john_1050.ibb",
+            urlScheme: "ibb",
+          });
+        }
+
+        const { error: initError } = await initPaymentSheet({
+          paymentIntentClientSecret: clientSecret,
+          merchantDisplayName: "Fixaplex",
+          customerId: payment?.customer_id ? String(payment.customer_id) : undefined,
+          customerEphemeralKeySecret:
+            payment?.ephemeral_key && String(payment.ephemeral_key).length > 0
+              ? String(payment.ephemeral_key)
+              : undefined,
+          allowsDelayedPaymentMethods: true,
+          returnURL: "ibb://stripe-redirect",
+        });
+
+        if (initError) {
+          Alert.alert("Payment Error", initError.message || "Failed to initialize payment sheet.");
+          return;
+        }
+
+        const { error: presentError } = await presentPaymentSheet();
+        if (presentError) {
+          if (presentError.code === "Canceled") {
+            Alert.alert(
+              "Authorisation Incomplete",
+              "The card hold authorisation was cancelled. Please approve the hold so your technician can proceed."
+            );
+          } else {
+            Alert.alert("Authorisation Failed", presentError.message || "Could not complete card hold.");
+          }
+          return;
+        }
+      }
 
       if (res.data && res.data.success) {
         // Save local paid & authorized flags for offline sync & speed
@@ -258,19 +428,22 @@ export default function BookingHold() {
           createdAt: new Date().toISOString(),
         });
 
-        // Navigate to Step 3: Booking Confirmation
-        router.replace({
-          pathname: "/booking/confirmation" as any,
-          params: {
-            booking_id: String(resolvedBookingId),
-            booking_code: String(finalCode || ""),
-            service_name: String(res.data.bookingData?.service_name || serviceName),
-            step_1_payment: String(res.data.verification?.step_1_payment ?? formattedDeposit),
-            step_2_authorisation: String(res.data.verification?.step_2_authorisation ?? formattedHold),
-            booking_date: String(res.data.bookingData?.booking_date || ""),
-            customer_email: String(customerEmail || ""),
-          },
-        });
+        const navigateToJob = () => {
+          router.replace({
+            pathname: "/user-job/[id]" as any,
+            params: {
+              id: String(resolvedBookingId),
+              holdAuthorized: "true",
+            },
+          });
+        };
+
+        Alert.alert(
+          "Pre-Authorisation Successful",
+          `Your temporary card hold of €${formattedHold} has been approved. Your technician has been notified and can now proceed with the job.`,
+          [{ text: "Continue", onPress: navigateToJob }],
+          { cancelable: false }
+        );
       } else {
         const errorMsg =
           res.data?.msg ||
@@ -323,7 +496,7 @@ export default function BookingHold() {
             <View style={styles.stepCircleCompleted}>
               <Ionicons name="checkmark" size={13} color="#FFFFFF" />
             </View>
-            <Text style={styles.stepLabelCompleted}>Step 1 · Paid</Text>
+            <Text style={styles.stepLabelCompleted}>Step 1 · Deposit Paid</Text>
           </View>
 
           <View style={styles.stepLineActive} />
@@ -341,7 +514,7 @@ export default function BookingHold() {
             <View style={styles.stepCirclePending}>
               <Text style={styles.stepCircleTextPending}>3</Text>
             </View>
-            <Text style={styles.stepLabelPending}>Step 3 · Confirm</Text>
+            <Text style={styles.stepLabelPending}>Step 3 · In Progress</Text>
           </View>
         </View>
 
@@ -352,7 +525,7 @@ export default function BookingHold() {
               <Ionicons name="shield-checkmark" size={24} color="#0F766E" />
             </View>
             <View style={styles.heroTitles}>
-              <Text style={styles.heroBadgeText}>STEP 2 OF 3 · CARD PRE-AUTHORISATION</Text>
+              <Text style={styles.heroBadgeText}>TECHNICIAN ARRIVED · CARD PRE-AUTHORISATION</Text>
               <Text style={styles.heroMainTitle}>Hold Authorisation: €{formattedHold}</Text>
             </View>
           </View>
@@ -395,7 +568,7 @@ export default function BookingHold() {
           )}
 
           <Text style={styles.cardExplainerText}>
-            Automatically uses the card saved from your Step 1 booking deposit. No payment sheet or re-entering card details required.
+            Automatically uses the card saved from your booking deposit. No payment sheet or re-entering card details required.
           </Text>
         </View>
 

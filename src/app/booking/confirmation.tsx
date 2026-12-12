@@ -33,6 +33,8 @@ export default function BookingConfirmation() {
   const step1Payment = (params.step_1_payment as string) || "25.00";
   const step2Hold = (params.step_2_authorisation as string) || "75.00";
   const bookingDate = (params.booking_date as string) || "Scheduled";
+  const mode = (params.mode as string) || "deposit_only";
+  const isHoldCompleted = mode === "hold_completed";
 
   const userData = useAuthStore((state) => state.userData);
   const guestEmail = useBookingStore((state) => state.guestEmail);
@@ -123,13 +125,15 @@ export default function BookingConfirmation() {
         contentContainerStyle={styles.container}
         showsVerticalScrollIndicator={false}
       >
-        {/* Stepper Header (All Completed) */}
+        {/* Stepper Header */}
         <View style={styles.stepperContainer}>
           <View style={styles.stepItem}>
             <View style={styles.stepCircleCompleted}>
               <Ionicons name="checkmark" size={16} color="#FFFFFF" />
             </View>
-            <Text style={styles.stepLabelCompleted}>Step 1 · Paid</Text>
+            <Text style={styles.stepLabelCompleted}>
+              {isHoldCompleted ? "Step 1 · Paid" : "Step 1 · Deposit Paid"}
+            </Text>
           </View>
 
           <View style={styles.stepLineCompleted} />
@@ -138,63 +142,95 @@ export default function BookingConfirmation() {
             <View style={styles.stepCircleCompleted}>
               <Ionicons name="checkmark" size={16} color="#FFFFFF" />
             </View>
-            <Text style={styles.stepLabelCompleted}>Step 2 · Hold</Text>
+            <Text style={styles.stepLabelCompleted}>
+              {isHoldCompleted ? "Step 2 · Hold" : "Step 2 · Confirmed"}
+            </Text>
           </View>
 
-          <View style={styles.stepLineCompleted} />
+          <View style={isHoldCompleted ? styles.stepLineCompleted : styles.stepLinePending} />
 
           <View style={styles.stepItem}>
-            <View style={styles.stepCircleCompleted}>
-              <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+            <View style={isHoldCompleted ? styles.stepCircleCompleted : styles.stepCirclePending}>
+              {isHoldCompleted ? (
+                <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+              ) : (
+                <Text style={styles.stepCircleTextPending}>3</Text>
+              )}
             </View>
-            <Text style={styles.stepLabelCompleted}>Step 3 · Secured</Text>
+            <Text style={isHoldCompleted ? styles.stepLabelCompleted : styles.stepLabelPending}>
+              {isHoldCompleted ? "Step 3 · Secured" : "On-Site Hold"}
+            </Text>
           </View>
         </View>
 
         {/* Hero Success Card */}
         <View style={styles.heroSuccessCard}>
           <View style={styles.successIconCircle}>
-            <Ionicons name="shield-checkmark" size={46} color="#10B981" />
+            <Ionicons
+              name={isHoldCompleted ? "shield-checkmark" : "checkmark-circle"}
+              size={46}
+              color="#10B981"
+            />
           </View>
-          <Text style={styles.securedTitle}>BOOKING FULLY SECURED</Text>
+          <Text style={styles.securedTitle}>
+            {isHoldCompleted ? "BOOKING FULLY SECURED" : "BOOKING SUCCESSFUL"}
+          </Text>
           <Text style={styles.securedSubtitle}>
-            Your service deposit and card hold have been verified. We are matching a qualified technician to your job.
+            {isHoldCompleted
+              ? "Your service deposit and card hold have been verified. We are matching a qualified technician to your job."
+              : `Your €${step1Payment} booking deposit has been received and your booking is confirmed! We are matching a qualified technician to your job.`}
           </Text>
         </View>
 
         {/* Backend Verification Box */}
         <View style={styles.verificationCard}>
-          <Text style={styles.sectionHeaderTitle}>FIXAPLEX VERIFICATION</Text>
+          <Text style={styles.sectionHeaderTitle}>
+            {isHoldCompleted ? "FIXAPLEX VERIFICATION" : "BOOKING SUMMARY"}
+          </Text>
 
           <View style={styles.verificationRow}>
             <View style={styles.checkIconBadge}>
               <Ionicons name="checkmark" size={16} color="#10B981" />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.verificationRowTitle}>Step 1 Deposit Paid</Text>
+              <Text style={styles.verificationRowTitle}>
+                {isHoldCompleted ? "Step 1 Deposit Paid" : "Booking Deposit Paid"}
+              </Text>
               <Text style={styles.verificationRowDesc}>
                 €{step1Payment} secured and credited to your final job cost
               </Text>
             </View>
             <View style={styles.verifiedBadge}>
-              <Text style={styles.verifiedBadgeText}>VERIFIED</Text>
+              <Text style={styles.verifiedBadgeText}>
+                {isHoldCompleted ? "VERIFIED" : "PAID"}
+              </Text>
             </View>
           </View>
 
           <View style={styles.cardDivider} />
 
           <View style={styles.verificationRow}>
-            <View style={styles.checkIconBadge}>
-              <Ionicons name="checkmark" size={16} color="#10B981" />
+            <View style={isHoldCompleted ? styles.checkIconBadge : styles.pendingIconBadge}>
+              <Ionicons
+                name={isHoldCompleted ? "checkmark" : "shield-outline"}
+                size={16}
+                color={isHoldCompleted ? "#10B981" : "#D97706"}
+              />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.verificationRowTitle}>Step 2 Hold Authorised</Text>
+              <Text style={styles.verificationRowTitle}>
+                {isHoldCompleted ? "Step 2 Hold Authorised" : "On-Site Card Pre-Authorisation"}
+              </Text>
               <Text style={styles.verificationRowDesc}>
-                €{step2Hold} held on saved card as security deposit
+                {isHoldCompleted
+                  ? `€${step2Hold} held on saved card as security deposit`
+                  : `You will be prompted to approve the temporary card hold (up to €${step2Hold}) once your technician arrives on-site.`}
               </Text>
             </View>
-            <View style={styles.verifiedBadge}>
-              <Text style={styles.verifiedBadgeText}>AUTHORISED</Text>
+            <View style={isHoldCompleted ? styles.verifiedBadge : styles.onArrivalBadge}>
+              <Text style={isHoldCompleted ? styles.verifiedBadgeText : styles.onArrivalBadgeText}>
+                {isHoldCompleted ? "AUTHORISED" : "ON ARRIVAL"}
+              </Text>
             </View>
           </View>
         </View>
@@ -231,7 +267,9 @@ export default function BookingConfirmation() {
             <Ionicons name="mail-outline" size={22} color="#0F766E" style={{ marginRight: 10, marginTop: 2 }} />
             <View style={{ flex: 1 }}>
               <Text style={styles.noticeText}>
-                A confirmation email with full invoice and security breakdown has been sent to{" "}
+                {isHoldCompleted
+                  ? "A confirmation email with full invoice and security breakdown has been sent to "
+                  : "A confirmation email confirming your booking has been sent to "}
                 <Text style={styles.noticeEmailHighlight}>{customerEmail || "your registered email address"}</Text>.
               </Text>
               <Text style={styles.noticeSubText}>
@@ -358,6 +396,33 @@ const styles = StyleSheet.create({
     marginHorizontal: 8,
     marginBottom: 16,
   },
+  stepLinePending: {
+    flex: 1,
+    height: 2,
+    backgroundColor: "#D0D5DD",
+    marginHorizontal: 8,
+    marginBottom: 16,
+  },
+  stepCirclePending: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#F2F4F7",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  stepCircleTextPending: {
+    color: "#667085",
+    fontSize: 13,
+    fontFamily: "Lato-Bold",
+    fontWeight: "700",
+  },
+  stepLabelPending: {
+    fontSize: 12,
+    fontFamily: "Lato-Bold",
+    color: "#667085",
+  },
 
   // Hero Card
   heroSuccessCard: {
@@ -455,6 +520,26 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Lato-Bold",
     color: "#059669",
+    fontWeight: "800",
+  },
+  pendingIconBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: "#FEF3C7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  onArrivalBadge: {
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  onArrivalBadgeText: {
+    fontSize: 11,
+    fontFamily: "Lato-Bold",
+    color: "#B45309",
     fontWeight: "800",
   },
   cardDivider: {

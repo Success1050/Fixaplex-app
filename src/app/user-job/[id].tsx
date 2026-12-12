@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import axios from "axios";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -26,11 +26,12 @@ import { BASE_URL, IMAGE_BASE_URL, STRIPE_PUBLISHABLE_KEY } from "../../config/a
 import BrandHeader from "../../components/BrandHeader";
 import { getServicePriceRange } from "../../utils/serviceCatalog";
 import { useBookingStore } from "../../store/useBookingStore";
+import { isBookingHoldAuthorized } from "../../utils/paymentStatus";
 
 export default function BookingDetails() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { id, quote_id, quote_amount, quote_reason, fromBooking } = useLocalSearchParams();
+  const { id, quote_id, quote_amount, quote_reason, fromBooking, holdAuthorized } = useLocalSearchParams();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   const isFromBooking = fromBooking === "true";
@@ -75,8 +76,10 @@ export default function BookingDetails() {
   const [declinedAddQuoteInfo, setDeclinedAddQuoteInfo] = useState<any | null>(null);
   const [hasFeedbackSubmitted, setHasFeedbackSubmitted] = useState(false);
   const [isLocallyMarkedPaid, setIsLocallyMarkedPaid] = useState(false);
+  const [isLocallyHoldAuthorized, setIsLocallyHoldAuthorized] = useState(holdAuthorized === "true");
+  const hasAutoOpenedHoldRef = useRef(false);
 
-  const fetchBookingDetails = async () => {
+  const fetchBookingDetails = async (silent = false) => {
     try {
       const token = await SecureStore.getItemAsync('userToken');
       if (!token) return;
@@ -136,6 +139,13 @@ export default function BookingDetails() {
           );
           if (localPaid === 'true' || localCodePaid === 'true' || localIdPaid === 'true' || storePaid) {
             setIsLocallyMarkedPaid(true);
+          }
+
+          const localHoldAuth = await SecureStore.getItemAsync(`hold_authorized_${resolvedBookingId}`);
+          const localCodeHoldAuth = serverCode ? await SecureStore.getItemAsync(`hold_authorized_${serverCode}`) : null;
+          const localIdHoldAuth = id ? await SecureStore.getItemAsync(`hold_authorized_${id}`) : null;
+          if (localHoldAuth === 'true' || localCodeHoldAuth === 'true' || localIdHoldAuth === 'true' || holdAuthorized === 'true') {
+            setIsLocallyHoldAuthorized(true);
           }
         } catch (e) {}
 
@@ -283,7 +293,9 @@ export default function BookingDetails() {
           });
         }
       } else {
-        Alert.alert("Error", detailsRes.data?.msg || "Could not fetch booking details");
+        if (!silent) {
+          Alert.alert("Error", detailsRes.data?.msg || "Could not fetch booking details");
+        }
       }
 
       if (cardsRes?.data) {
@@ -302,7 +314,9 @@ export default function BookingDetails() {
       }
     } catch (err) {
       console.error("Failed to fetch booking details:", err);
-      Alert.alert("Error", "A network error occurred.");
+      if (!silent) {
+        Alert.alert("Error", "A network error occurred.");
+      }
     } finally {
       setLoading(false);
     }
@@ -324,6 +338,17 @@ export default function BookingDetails() {
       fetchBookingDetails();
     }
   }, [id]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!id) return;
+      fetchBookingDetails(true);
+      const pollInterval = setInterval(() => {
+        fetchBookingDetails(true);
+      }, 6000);
+      return () => clearInterval(pollInterval);
+    }, [id, holdAuthorized])
+  );
 
   const handlePayDeposit = async () => {
     try {
@@ -984,6 +1009,61 @@ export default function BookingDetails() {
     );
   };
 
+  const detailBooking = details?.booking;
+  const detailPStatus = String(detailBooking?.payment_status || "").toLowerCase().trim();
+  const detailIsCancelled =
+    Number(detailBooking?.status) === -1 ||
+    String(detailBooking?.status).toLowerCase() === "cancelled";
+  const detailIsCompleted =
+    Number(detailBooking?.status) === 4 ||
+    String(detailBooking?.status).toLowerCase() === "completed";
+  const detailIsRefunded = detailPStatus === "refunded";
+  const isHoldAuthorized =
+    isBookingHoldAuthorized(detailBooking, details) ||
+    isBookingHoldAuthorized(detailBooking, statusCard) ||
+    isLocallyHoldAuthorized ||
+    holdAuthorized === "true";
+
+  const needsOnSiteHold = Boolean(
+    detailBooking &&
+      !detailIsCancelled &&
+      !detailIsCompleted &&
+      !detailIsRefunded &&
+      !isHoldAuthorized &&
+      (Number(detailBooking.status) === 6 ||
+        statusCard?.stage === "authorize_hold" ||
+        statusCard?.stage === "hold_required")
+  );
+
+  const openPreAuthHoldScreen = useCallback(() => {
+    if (!detailBooking) return;
+    const depositAmt =
+      detailBooking.deposit_amount ||
+      detailBooking.booking_deposit ||
+      detailBooking.deposit_fee ||
+      detailBooking.charges ||
+      "";
+    const maxAmt = detailBooking.service_max_price || detailBooking.max_price || "";
+    router.push({
+      pathname: "/booking/hold" as any,
+      params: {
+        booking_id: String(detailBooking.booking_id || detailBooking.id || id),
+        booking_code: String(detailBooking.booking_code || ""),
+        service_name: String(detailBooking.service_name || detailBooking.title || "Service Request"),
+        deposit_amount: String(depositAmt),
+        max_price: String(maxAmt),
+        fromOnSite: "true",
+      },
+    });
+  }, [detailBooking, id, router]);
+
+  useEffect(() => {
+    if (needsOnSiteHold && !hasAutoOpenedHoldRef.current && !loading) {
+      hasAutoOpenedHoldRef.current = true;
+      openPreAuthHoldScreen();
+    }
+  }, [needsOnSiteHold, loading, openPreAuthHoldScreen]);
+
   if (loading) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
@@ -1369,7 +1449,9 @@ export default function BookingDetails() {
                 ) : (
                   <>
                     <Ionicons name="card" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                    <Text style={styles.payPendingDepositBtnText}>Pay Deposit €25.00</Text>
+                    <Text style={styles.payPendingDepositBtnText}>
+                      Pay Deposit €{booking.deposit_amount || booking.charges || details?.payment?.amount || "25.00"}
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -1377,18 +1459,47 @@ export default function BookingDetails() {
           </View>
         )}
 
-        {/* Technician Arrived Notification Banner (Status 6) */}
-        {Number(booking.status) === 6 && !hasFinalQuoteToReview && (
+        {/* Technician Arrived — Pre-Authorisation Required vs Approved (Status 6) */}
+        {needsOnSiteHold ? (
+          <View style={styles.holdRequiredBanner}>
+            <View style={styles.holdRequiredBadge}>
+              <Text style={styles.holdRequiredBadgeText}>ACTION REQUIRED</Text>
+            </View>
+            <View style={styles.arrivedHeaderRow}>
+              <Ionicons name="shield-checkmark-outline" size={26} color="#1A6B6B" />
+              <Text style={styles.holdRequiredTitle}>
+                Technician Has Arrived — Pre-Authorisation Required
+              </Text>
+            </View>
+            <Text style={styles.holdRequiredText}>
+              Your technician has arrived on-site. Please approve the temporary card pre-authorisation hold so work can begin.
+            </Text>
+            <TouchableOpacity
+              style={styles.holdRequiredBtn}
+              onPress={openPreAuthHoldScreen}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="shield-checkmark" size={18} color="#ffffff" style={{ marginRight: 8 }} />
+              <Text style={styles.holdRequiredBtnText}>Approve Card Pre-Authorisation</Text>
+            </TouchableOpacity>
+          </View>
+        ) : Number(booking.status) === 6 && !hasFinalQuoteToReview ? (
           <View style={styles.arrivedBanner}>
             <View style={styles.arrivedHeaderRow}>
               <Ionicons name="checkmark-done-circle" size={26} color="#15803d" />
-              <Text style={styles.arrivedTitle}>Technician Has Arrived</Text>
+              <Text style={styles.arrivedTitle}>
+                {isHoldAuthorized
+                  ? "Technician Has Arrived · Pre-Authorisation Approved"
+                  : "Technician Has Arrived"}
+              </Text>
             </View>
             <Text style={styles.arrivedText}>
-              Your Technician has arrived at the property and ready for on-site inspection.
+              {isHoldAuthorized
+                ? "Your temporary card pre-authorisation hold has been approved. Your technician is inspecting the job and will submit your final quote shortly."
+                : "Your Technician has arrived at the property and ready for on-site inspection."}
             </Text>
           </View>
-        )}
+        ) : null}
 
         {/* Status 7 or Pending Final Quote: Quote Review / Quote Accepted Banner */}
         {(Number(booking.status) === 7 || hasFinalQuoteToReview) && (
@@ -2518,6 +2629,55 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 16,
     marginBottom: 20,
+  },
+  holdRequiredBanner: {
+    backgroundColor: "#E8F5F5",
+    borderWidth: 1.5,
+    borderColor: "#1A6B6B",
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 20,
+  },
+  holdRequiredBadge: {
+    alignSelf: "flex-start",
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  holdRequiredBadgeText: {
+    fontSize: 10.5,
+    fontFamily: "Lato-Bold",
+    color: "#B45309",
+    letterSpacing: 0.6,
+  },
+  holdRequiredTitle: {
+    flex: 1,
+    fontSize: 16.5,
+    fontFamily: "Lato-Bold",
+    color: "#101828",
+  },
+  holdRequiredText: {
+    fontSize: 14,
+    fontFamily: "Lato",
+    color: "#334155",
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  holdRequiredBtn: {
+    flexDirection: "row",
+    backgroundColor: "#1A6B6B",
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  holdRequiredBtnText: {
+    color: "#ffffff",
+    fontSize: 14.5,
+    fontFamily: "Lato-Bold",
   },
   arrivedHeaderRow: {
     flexDirection: "row",

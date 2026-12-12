@@ -2,13 +2,14 @@ import { FontAwesome5, Ionicons, MaterialIcons } from "@expo/vector-icons";
 import axios from "axios";
 import { useFocusEffect, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Modal, Platform, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { BASE_URL, IMAGE_BASE_URL, STRIPE_PUBLISHABLE_KEY } from "../../config/api";
 import { useStripe, initStripe } from "@stripe/stripe-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
 import BrandHeader from "../../components/BrandHeader";
+import { isBookingHoldAuthorized } from "../../utils/paymentStatus";
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -41,6 +42,8 @@ export default function Dashboard() {
   const [activeJobs, setActiveJobs] = useState<any[]>([]);
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const [payingBookingId, setPayingBookingId] = useState<string | number | null>(null);
+  const autoOpenedHoldIdsRef = useRef<Set<string>>(new Set());
+  const [locallyAuthorizedHoldIds, setLocallyAuthorizedHoldIds] = useState<Record<string, boolean>>({});
 
   // Cancellation state
   const [loadingCancelJobId, setLoadingCancelJobId] = useState<string | number | null>(null);
@@ -374,14 +377,62 @@ export default function Dashboard() {
 
       console.log('--- STATUS CARDS RESPONSE ---', res.data);
 
+      let resolvedCards: any[] = [];
       if (res.data && Array.isArray(res.data.cards)) {
-        setActiveJobs(res.data.cards);
+        resolvedCards = res.data.cards;
       } else if (res.data && Array.isArray(res.data.data)) {
-        setActiveJobs(res.data.data);
+        resolvedCards = res.data.data;
       } else if (Array.isArray(res.data)) {
-        setActiveJobs(res.data);
-      } else {
-        setActiveJobs([]);
+        resolvedCards = res.data;
+      }
+      setActiveJobs(resolvedCards);
+
+      // Check if any job has arrived on-site and awaits card pre-authorisation
+      if (resolvedCards.length > 0) {
+        const authMap: Record<string, boolean> = {};
+        let targetForAutoOpen: any = null;
+
+        for (const card of resolvedCards) {
+          const cStatus = Number(card.status);
+          const isCardCancelled = cStatus === -1 || String(card.status) === "-1";
+          const isHoldNeededStage =
+            cStatus === 6 ||
+            card.stage === "authorize_hold" ||
+            card.stage === "hold_required";
+
+          if (!isCardCancelled && isHoldNeededStage && !isBookingHoldAuthorized(card, card)) {
+            const bId = String(card.booking_id || card.id || "");
+            const cleanCode = String(card.booking_code || "").trim().toUpperCase().replace(/\s+/g, "");
+            const localHold = bId ? await SecureStore.getItemAsync(`hold_authorized_${bId}`).catch(() => null) : null;
+            const localCodeHold = cleanCode ? await SecureStore.getItemAsync(`hold_authorized_${cleanCode}`).catch(() => null) : null;
+
+            if (localHold === "true" || localCodeHold === "true") {
+              if (bId) authMap[bId] = true;
+            } else if (bId && !targetForAutoOpen && !autoOpenedHoldIdsRef.current.has(bId)) {
+              targetForAutoOpen = card;
+            }
+          }
+        }
+
+        if (Object.keys(authMap).length > 0) {
+          setLocallyAuthorizedHoldIds(prev => ({ ...prev, ...authMap }));
+        }
+
+        if (targetForAutoOpen) {
+          const targetId = String(targetForAutoOpen.booking_id || targetForAutoOpen.id);
+          autoOpenedHoldIdsRef.current.add(targetId);
+          router.push({
+            pathname: "/booking/hold" as any,
+            params: {
+              booking_id: targetId,
+              booking_code: String(targetForAutoOpen.booking_code || ""),
+              service_name: String(targetForAutoOpen.service_name || targetForAutoOpen.title || "Service Request"),
+              deposit_amount: String(targetForAutoOpen.deposit_amount || targetForAutoOpen.charges || ""),
+              max_price: String(targetForAutoOpen.max_price || ""),
+              fromOnSite: "true",
+            },
+          });
+        }
       }
     } catch (err) {
       console.error("Failed to fetch active jobs:", err);
@@ -409,8 +460,15 @@ export default function Dashboard() {
 
   useFocusEffect(
     useCallback(() => {
+      fetchStatusCards();
       fetchUnreadCount();
-    }, [])
+      if (!userData) return;
+      const pollInterval = setInterval(() => {
+        fetchStatusCards();
+        fetchUnreadCount();
+      }, 8000);
+      return () => clearInterval(pollInterval);
+    }, [userData])
   );
 
   const fetchDefaultServices = async () => {
@@ -765,6 +823,50 @@ export default function Dashboard() {
                     >
                       <Ionicons name="receipt-outline" size={18} color="#92400e" style={{ marginRight: 6 }} />
                       <Text style={styles.reviewQuoteHomeBtnText}>Review Quote</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              } else if (
+                (statusNum === 6 || job.stage === 'authorize_hold' || job.stage === 'hold_required') &&
+                !isBookingHoldAuthorized(job, job) &&
+                !locallyAuthorizedHoldIds[String(job.booking_id || job.id)]
+              ) {
+                const targetId = String(job.booking_id || job.id || "");
+                return (
+                  <View key={index} style={[styles.holdActionBanner, { width: 310, marginRight: 16, marginBottom: 0 }]}>
+                    <View style={styles.bannerTagRow}>
+                      <View style={styles.holdActionHomeTag}>
+                        <Text style={styles.holdActionHomeText}>ACTION REQUIRED</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.holdActionTitle}>
+                      {job.title || "Technician Has Arrived"}
+                    </Text>
+                    {techName ? (
+                      <Text style={[styles.holdActionSubtitle, { marginBottom: 4, fontFamily: 'Lato-Bold', color: '#1A6B6B' }]}>
+                        Technician: {techName}
+                      </Text>
+                    ) : null}
+                    <Text style={[styles.holdActionSubtitle, { marginBottom: 12 }]}>
+                      {job.message || "Your technician is on-site. Please approve the temporary card pre-authorisation hold so work can proceed."}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.approveHoldHomeBtn}
+                      onPress={() => router.push({
+                        pathname: "/booking/hold" as any,
+                        params: {
+                          booking_id: targetId,
+                          booking_code: String(job.booking_code || ""),
+                          service_name: String(job.service_name || job.title || "Service Request"),
+                          deposit_amount: String(job.deposit_amount || job.charges || ""),
+                          max_price: String(job.max_price || ""),
+                          fromOnSite: "true",
+                        }
+                      })}
+                      activeOpacity={0.85}
+                    >
+                      <Ionicons name="shield-checkmark" size={16} color="#ffffff" style={{ marginRight: 6 }} />
+                      <Text style={styles.approveHoldHomeBtnText}>Approve Pre-Authorisation</Text>
                     </TouchableOpacity>
                   </View>
                 );
@@ -1411,6 +1513,57 @@ const styles = StyleSheet.create({
     color: "#1A6B6B",
     fontSize: 13,
     fontFamily: "Lato-Bold",
+  },
+  holdActionBanner: {
+    backgroundColor: "#E8F5F5",
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1.5,
+    borderColor: "#1A6B6B",
+    shadowColor: "#1A6B6B",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  holdActionHomeTag: {
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  holdActionHomeText: {
+    fontSize: 10,
+    fontFamily: "Lato-Bold",
+    color: "#B45309",
+    letterSpacing: 0.5,
+  },
+  holdActionTitle: {
+    fontSize: 16,
+    fontFamily: "Lato-Bold",
+    color: "#101828",
+    marginBottom: 4,
+  },
+  holdActionSubtitle: {
+    fontSize: 13,
+    fontFamily: "Lato",
+    color: "#334155",
+    lineHeight: 18,
+  },
+  approveHoldHomeBtn: {
+    flexDirection: "row",
+    backgroundColor: "#1A6B6B",
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+  },
+  approveHoldHomeBtnText: {
+    color: "#ffffff",
+    fontFamily: "Lato-Bold",
+    fontSize: 13,
   },
   retryServicesBtn: {
     flexDirection: "row",
