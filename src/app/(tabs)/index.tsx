@@ -43,6 +43,7 @@ export default function Dashboard() {
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const [payingBookingId, setPayingBookingId] = useState<string | number | null>(null);
   const autoOpenedHoldIdsRef = useRef<Set<string>>(new Set());
+  const [failedCategoryImages, setFailedCategoryImages] = useState<Record<string, boolean>>({});
   const [locallyAuthorizedHoldIds, setLocallyAuthorizedHoldIds] = useState<Record<string, boolean>>({});
 
   // Cancellation state
@@ -471,20 +472,43 @@ export default function Dashboard() {
     }, [userData])
   );
 
-  const fetchDefaultServices = async () => {
+  const fetchDefaultServices = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await axios.post(`${BASE_URL}/clients/home/categories.php`);
       console.log("Categories response:", JSON.stringify(res.data).slice(0, 200));
       if (res.data.success) {
-        setServices(res.data.categories || []);
+        const categories = res.data.categories || [];
+        console.log(`[categories] ${categories.length} categories at ${new Date().toLocaleTimeString()}${silent ? " (focus refresh)" : ""}`);
+        categories.forEach((c: any) => {
+          console.log(`[categories] #${c.id} ${c.name} | pic: ${JSON.stringify(c.pic)} | resolved: ${getCategoryImageUrl(c.pic) ?? "(none, fallback icon)"}`);
+        });
+        setFailedCategoryImages({}); // give fixed/re-uploaded images a fresh chance
+        setServices(categories);
       }
     } catch (err) {
       console.warn("Failed to fetch default categories:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
+
+  // Refresh categories (names, pics, prices) whenever Home regains focus,
+  // so server-side changes show without restarting the app.
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+  const hasFocusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!hasFocusedOnceRef.current) {
+        hasFocusedOnceRef.current = true; // initial load handled by the searchQuery effect
+        return;
+      }
+      if (searchQueryRef.current.trim().length === 0) {
+        fetchDefaultServices(true);
+      }
+    }, [])
+  );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -930,8 +954,16 @@ export default function Dashboard() {
                   }}
                 >
                   <View style={styles.iconContainer}>
-                    {imageUrl ? (
-                      <Image source={{ uri: imageUrl }} style={styles.categoryImage} resizeMode="cover" />
+                    {imageUrl && !failedCategoryImages[imageUrl] ? (
+                      <Image
+                        source={{ uri: imageUrl }}
+                        style={styles.categoryImage}
+                        resizeMode="cover"
+                        onError={(e) => {
+                          console.warn(`[categories] image FAILED for #${service.id} ${service.name}: ${imageUrl}`, e.nativeEvent?.error);
+                          setFailedCategoryImages(prev => ({ ...prev, [imageUrl]: true }));
+                        }}
+                      />
                     ) : (
                       <FontAwesome5 name="tools" size={26} color="#9333ea" />
                     )}
@@ -949,7 +981,7 @@ export default function Dashboard() {
               <Text style={styles.noServicesText}>No services found.</Text>
               <TouchableOpacity
                 style={styles.retryServicesBtn}
-                onPress={fetchDefaultServices}
+                onPress={() => fetchDefaultServices()}
                 activeOpacity={0.7}
               >
                 <Ionicons name="reload" size={15} color="#1A6B6B" style={{ marginRight: 6 }} />

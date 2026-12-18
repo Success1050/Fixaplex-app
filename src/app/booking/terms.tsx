@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Modal,
   Platform,
   SafeAreaView,
@@ -17,7 +18,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BASE_URL } from "../../config/api";
+import { BASE_URL, LEGAL_URLS } from "../../config/api";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useBookingStore } from "../../store/useBookingStore";
 import { FIXAPLEX_SERVICE_CATALOG } from "../../utils/serviceCatalog";
@@ -60,6 +61,12 @@ export default function BookingTerms() {
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [termsTab, setTermsTab] = useState<'all' | 'booking' | 'privacy' | 'cancellation'>('all');
+
+  const openLegalUrl = (url: string) => {
+    Linking.openURL(url).catch(() =>
+      Alert.alert("Unable to open link", `Please visit ${url} in your browser.`)
+    );
+  };
 
   const openTerms = (tab: 'all' | 'booking' | 'privacy' | 'cancellation' = 'all') => {
     setTermsTab(tab);
@@ -575,7 +582,7 @@ export default function BookingTerms() {
             <View style={styles.agreementTextContainer}>
               <Text style={styles.agreementText}>
                 I agree to the Fixaplex{" "}
-                <Text style={styles.agreementLink} onPress={() => openTerms('booking')}>
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.terms)}>
                   Terms of Service
                 </Text>
                 ,{" "}
@@ -586,9 +593,13 @@ export default function BookingTerms() {
                 <Text style={styles.agreementLink} onPress={() => openTerms('cancellation')}>
                   Cancellation Policy
                 </Text>
-                , and{" "}
-                <Text style={styles.agreementLink} onPress={() => openTerms('privacy')}>
+                ,{" "}
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.privacy)}>
                   Privacy Policy
+                </Text>
+                , and{" "}
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.cookies)}>
+                  Cookie Policy
                 </Text>
                 .
               </Text>
@@ -725,6 +736,23 @@ export default function BookingTerms() {
                   </Text>
                 </>
               )}
+
+              <Text style={styles.termsHeading}>Full Policies</Text>
+              <Text style={styles.termsParagraph}>
+                Read the complete{" "}
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.terms)}>
+                  Terms & Conditions
+                </Text>
+                ,{" "}
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.privacy)}>
+                  Privacy Policy
+                </Text>
+                {" "}and{" "}
+                <Text style={styles.agreementLink} onPress={() => openLegalUrl(LEGAL_URLS.cookies)}>
+                  Cookie Policy
+                </Text>
+                {" "}on fixaplex.ie.
+              </Text>
             </ScrollView>
 
             <TouchableOpacity
